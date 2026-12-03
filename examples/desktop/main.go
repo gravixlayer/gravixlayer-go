@@ -22,7 +22,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{Template: "desktop"})
+	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{Template: "desktop-small"})
 	if err != nil {
 		log.Fatalf("create runtime: %v", err)
 	}
@@ -42,6 +42,13 @@ func main() {
 	for _, component := range status.Components {
 		fmt.Printf("  %-12s %s/%s\n", component.Name, component.Active, component.Sub)
 	}
+
+	// Input is accepted only after the display pipeline is enabled — the
+	// server rejects input before that with a validation error.
+	if _, err := client.Runtime.Display.Enable(ctx, runtime.RuntimeID, nil); err != nil {
+		log.Fatalf("enable display: %v", err)
+	}
+	fmt.Println("display enabled")
 
 	// Input control operates at the display level: what a human at the
 	// machine would do, the API does.

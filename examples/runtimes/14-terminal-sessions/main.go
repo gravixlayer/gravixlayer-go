@@ -32,10 +32,10 @@ func main() {
 		client.Runtime.Kill(cleanup, runtime.RuntimeID)
 	}()
 
+	// The shell defaults to /bin/bash; Cols/Rows shape the initial window.
 	session, err := client.Runtime.PTY.Create(ctx, runtime.RuntimeID, gravixlayer.CreatePtyOptions{
-		Shell: "sh",
-		Cols:  100,
-		Rows:  30,
+		Cols: 100,
+		Rows: 30,
 	})
 	if err != nil {
 		log.Fatalf("create pty: %v", err)

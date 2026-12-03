@@ -23,7 +23,7 @@ func main() {
 	defer cancel()
 
 	// The desktop template carries the browser and display components.
-	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{Template: "desktop"})
+	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{Template: "browser-small"})
 	if err != nil {
 		log.Fatalf("create runtime: %v", err)
 	}
@@ -67,7 +67,7 @@ func main() {
 	fmt.Println("evaluated:", eval.Value)
 
 	// Element actions address nodes by selector, text, or attributes.
-	if _, err := client.Runtime.Browser.Click(ctx, runtime.RuntimeID, browser.BrowserID, gravixlayer.ElementTarget{By: "selector", Value: "a"}, gravixlayer.BrowserActionOptions{}); err != nil {
+	if _, err := client.Runtime.Browser.Click(ctx, runtime.RuntimeID, browser.BrowserID, gravixlayer.ElementTarget{By: "css", Value: "a"}, gravixlayer.BrowserActionOptions{}); err != nil {
 		log.Printf("click: %v (page may have no visible link focus)", err)
 	}
 

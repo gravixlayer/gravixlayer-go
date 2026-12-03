@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Example corrections from live verification: the PTY example uses the default shell (the server validates the shell path), the browser and desktop examples use the size-tiered template names (`browser-small`, `desktop-small`), browser element targeting uses the `css` vocabulary, and the desktop example enables the display pipeline before input — the server rejects display input before enablement.
 - Runnable examples now mirror the TypeScript and Python series: twenty numbered runtime programs under `examples/runtimes/` covering creation, environment and metadata, shell commands, the code execution plane for Python and JavaScript, file operations, both metrics planes, timeouts, listing, the full lifecycle including async creation and fork, git operations, streaming output, background commands, interactive terminals, code contexts, SSH management, reconnection, error handling, and in-guest web services — plus dedicated `browser` and `desktop` examples for the browser and display planes. The consolidated `runtime` and `browser-desktop` tours are superseded by the series and removed.
 
 ## [0.1.1] - 2026-12-03
