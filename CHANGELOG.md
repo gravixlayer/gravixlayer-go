@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 - Client construction now primes TLS in the background: the process's first handshake otherwise pays one-time initialization (system root pool parse, crypto first-use, resolver setup) inside the first measured request. The prime runs once per process, never blocks construction, and touches no network for the handshake itself.
 
