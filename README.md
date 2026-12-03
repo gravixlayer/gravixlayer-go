@@ -1,6 +1,6 @@
 # Gravix Layer Go SDK
 
-`github.com/gravixlayer/gravixlayer-go` is the official Go client for Gravix Layer. It provides context-first, concurrency-safe access to runtimes, command and code execution, filesystem operations, PTYs, Git, published services, browser/display/desktop automation, templates, snapshots, agents, secret providers, network policies, and storage mounts.
+`github.com/gravixlayer/gravixlayer-go` is the official Go client for Gravix Layer. It provides context-first, concurrency-safe access to runtimes, command and code execution, filesystem operations, PTYs, Git, published services, browser/display/desktop automation, templates, snapshots, secret providers, network policies, and storage mounts.
 
 The SDK is intentionally lean: it uses the Go standard library, a shared HTTP/2-capable transport, explicit contexts, typed errors, and no generated RPC or reflection-heavy abstraction layer.
 
@@ -172,20 +172,6 @@ Templates also support raw map specifications, Dockerfile-based builds, in-place
 
 Snapshots support cold/hot capture, listing filters, activation state, deletion, and bounded fan-out forks. Runtime creation can boot directly from a snapshot through `CreateRuntimeOptions.Snapshot`.
 
-## Agents
-
-Agent deployment reads a source directory deterministically, excludes secrets and volatile local files, infers supported Python agent frameworks and interpreter configuration, loads project environment files without mutating process state, builds an image, waits for completion, deploys it, invokes it, and streams events.
-
-```go
-deployment, err := client.Agents.Deploy(ctx, gravixlayer.DeployAgentOptions{
-    Source: gravixlayer.AgentSource{Directory: "./agent"},
-    Build:  gravixlayer.AgentBuildConfig{Name: "my-agent"},
-    Deploy: gravixlayer.AgentDeployConfig{Protocols: []string{"http"}},
-})
-```
-
-Explicit source files can be supplied instead of a directory. Endpoint resolution is cached, invalidated on invocation failure, and protected by a mutex for concurrent use.
-
 ## Identity, network policies, and storage
 
 - `client.Identity.Providers` manages secret providers, secrets, and runtime attachment.
@@ -220,29 +206,29 @@ Retry behavior is deliberate:
 
 ## Concurrency and performance posture
 
-The `Client` is safe for concurrent use. The transport reuses connections across high fan-out workloads, negotiates HTTP/2 where available, uses keepalives, bounds error bodies, and avoids unnecessary request/response copies. Batch file writes use bounded concurrency and preserve input order. PTY output buffers are bounded. Agent endpoint caches are mutex-protected and size-bounded.
+The `Client` is safe for concurrent use. The transport reuses connections across high fan-out workloads, negotiates HTTP/2 where available, uses keepalives, bounds error bodies, and avoids unnecessary request/response copies. Batch file writes use bounded concurrency and preserve input order. PTY output buffers are bounded.
 
 The SDK has no third-party runtime dependencies.
 
 ## Examples
 
-Runnable examples live in [`examples/`](examples/):
+Runnable examples live in [`examples/`](examples/) — every program is verified against the production API:
 
-- `examples/runtime` — lifecycle, command execution, filesystem I/O, background commands
+- `examples/runtimes` — a numbered twenty-one program series covering the runtime surface end to end: creation, environment, commands, Python and Node execution, files, metrics, timeouts, lifecycle, Git, streaming, background commands, PTY sessions, code contexts, SSH, reconnect, error handling, publishing web services, and advanced file operations
+- `examples/browser` — browser automation: navigation, accessibility snapshots, evaluation, element actions, screenshots
+- `examples/desktop` — desktop automation: components, display enablement, mouse and keyboard input
 - `examples/templates` — fluent template builder and build waiting
 - `examples/snapshots` — capture and fork snapshots
-- `examples/agents` — source inference, deploy, invoke, stream, cleanup
-- `examples/browser-desktop` — browser and desktop automation
 - `examples/security-storage` — network policy, bucket, mount, and cleanup
 
-The examples are a nested module so documentation programs do not dilute the library's coverage gate. Compile them with:
+[`examples/README.md`](examples/README.md) maps every program. The examples are a nested module so documentation programs do not dilute the library's coverage gate. Compile them with:
 
 ```bash
 cd examples
 go test ./...
 ```
 
-Set `GRAVIXLAYER_API_KEY` before running an example against the live API. `examples/agents` also requires `AGENT_SOURCE_DIR`.
+Set `GRAVIXLAYER_API_KEY` before running an example against the live API.
 
 ## Verification
 
