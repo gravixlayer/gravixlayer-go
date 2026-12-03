@@ -7,6 +7,10 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Pushes made with GITHUB_TOKEN do not cascade workflow triggers, so the
+  # auto-release tag push cannot start this workflow by itself. The dispatch
+  # trigger lets the automation start it explicitly against the tag ref.
+  workflow_dispatch:
 
 permissions:
   contents: write
