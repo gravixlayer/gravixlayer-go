@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-03
+## [0.1.1] - 2026-12-03
 
 ### Added
 - Client construction now primes TLS in the background: the process's first handshake otherwise pays one-time initialization (system root pool parse, crypto first-use, resolver setup) inside the first measured request. The prime runs once per process, never blocks construction, and touches no network for the handshake itself.
@@ -20,6 +20,14 @@
 - `AgentsService.GetBillingSummary` reads the account's usage and cost rollup for one billing period — cpu/ram/storage hours and costs, runtime counts, and per-cloud/per-region breakdowns.
 - `AgentsService.GetBillingHistory` reads pages of metered runtime sessions.
 - `AgentsService.GetUsageChart` reads time-bucketed usage series for the `runtimes`, `cpu-hours`, `ram-hours`, `storage`, and `costs` kinds.
+
+## [0.2.1] - 2026-12-03
+
+Retraction vehicle only: exists so the module proxy learns the retraction of v0.2.0. No user-facing changes — do not use.
+
+## [0.2.0] - 2026-12-03
+
+Accidentally tagged with a minor bump that should have been a patch. Retracted — use v0.1.1, which carries identical content.
 
 ## [0.1.0] - 2026-12-02
 
@@ -90,3 +98,4 @@
 - Removed panic-based template-builder construction; production construction is error-returning through `NewTemplateBuilder`.
 - The verification image pins its patched Go base image by digest, and repository development uses the patched Go toolchain while retaining the documented Go 1.25 minimum language requirement.
 - Release lifecycle automation: `scripts/verify.sh` as the single source of truth for all verification gates, `scripts/release.sh` enforcing preconditions and tagging, CI and tag-driven release workflows with pinned actions, automatic GitHub release notes extracted from the changelog, Go module proxy indexing, cross-compilation checks, and a documented release process in `RELEASE.md`.
+
