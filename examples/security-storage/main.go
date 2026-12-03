@@ -21,7 +21,14 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	policy, err := client.NetworkPolicies.Create(ctx, "go-sdk-example-policy", gravixlayer.CreateNetworkPolicyOptions{
+
+	// Named control-plane resources get a per-run suffix: a failed run can
+	// leave orphans behind, and fixed names would collide with them.
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1000000)
+	policyName := "go-sdk-example-policy-" + suffix
+	bucketName := "go-sdk-example-bucket-" + suffix
+
+	policy, err := client.NetworkPolicies.Create(ctx, policyName, gravixlayer.CreateNetworkPolicyOptions{
 		EgressMode:  "allowlist",
 		Description: "Allow HTTPS to one documentation host",
 		Rules: []gravixlayer.NetworkPolicyRuleInput{{
@@ -42,7 +49,7 @@ func main() {
 	}()
 	fmt.Println("policy:", policy.ID)
 
-	bucket, err := client.Storage.Buckets.Create(ctx, "go-sdk-example-bucket", gravixlayer.CreateBucketOptions{})
+	bucket, err := client.Storage.Buckets.Create(ctx, bucketName, gravixlayer.CreateBucketOptions{})
 	if err != nil {
 		log.Fatalf("create bucket: %v", err)
 	}
@@ -54,6 +61,28 @@ func main() {
 		}
 	}()
 	fmt.Println("bucket:", bucket.ID)
+
+	// Buckets provision asynchronously: creation returns before the backend
+	// storage is verified, and mounting requires the active state. Poll the
+	// bucket until it reaches it.
+	for {
+		current, err := client.Storage.Buckets.Get(ctx, bucket.ID)
+		if err != nil {
+			log.Fatalf("poll bucket: %v", err)
+		}
+		if current.Status == "active" {
+			break
+		}
+		if current.Status == "error" {
+			log.Fatalf("bucket failed to provision: %s", current.Error)
+		}
+		select {
+		case <-ctx.Done():
+			log.Fatalf("bucket did not become active: %v", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+	fmt.Println("bucket active")
 
 	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{
 		Template:         "base-small",

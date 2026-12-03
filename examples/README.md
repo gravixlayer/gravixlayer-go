@@ -38,7 +38,8 @@ examples always exercise the SDK source in this repository.
 | `runtimes/17-disable-ssh` | turning SSH off again |
 | `runtimes/18-reconnect` | reattaching to a runtime by id |
 | `runtimes/19-error-handling` | the error type: kind, status, code, request id |
-| `runtimes/20-web-service` | serving HTTP inside the runtime |
+| `runtimes/20-web-service` | serving HTTP inside the runtime, publishing the port externally |
+| `runtimes/21-files-advanced` | batch writes, uploads, downloads, copy/move, permissions, find/replace |
 
 ## Browser and desktop
 
@@ -47,8 +48,8 @@ examples always exercise the SDK source in this repository.
 | `browser` | open, navigate, accessibility snapshot, evaluate, element actions, screenshots |
 | `desktop` | component status and lifecycle, mouse and keyboard input at the display |
 
-Both require the `desktop` template — the base templates carry no browser or
-display components.
+The browser example uses the `browser-small` template, the desktop example
+`desktop-small` — the base templates carry no browser or display components.
 
 ## Control plane topics
 
