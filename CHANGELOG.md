@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Client construction now primes TLS in the background: the process's first handshake otherwise pays one-time initialization (system root pool parse, crypto first-use, resolver setup) inside the first measured request. The prime runs once per process, never blocks construction, and touches no network for the handshake itself.
 
 - `CreateRuntimeOptions` accepts `Wait` and `MCP`. With `Wait` false the API acknowledges creation immediately and the runtime boots asynchronously — the response reports status `creating` until provisioning finishes. `MCP` passes an MCP attach spec through at boot.
 - `RuntimeInfo` carries `OS`, `Arch`, and `ErrorMessage`; the last holds the failure detail when a runtime enters the `error` state.

@@ -197,6 +197,12 @@ func NewClient(options ...ClientOption) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The process's first TLS handshake pays one-time initialization a warm
+	// process never does; start it now, in the background, so the caller's
+	// first request does not. Runs once per process regardless of client count.
+	if base.Scheme == "https" {
+		primeTLS(base.Hostname())
+	}
 	c := &Client{
 		apiKey:         strings.TrimSpace(os.Getenv("GRAVIXLAYER_API_KEY")),
 		baseURL:        base,
