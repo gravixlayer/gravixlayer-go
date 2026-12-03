@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verification gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Every gate lives in scripts/verify.sh so CI, the release workflow,
+      # and local maintainer runs can never drift apart.
+      - name: Run all verification gates
+        run: ./scripts/verify.sh
+
+  test-matrix:
+    name: Tests (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The documented contract is Go 1.25 or newer. Test the floor and
+        # the current stable so a language or stdlib change surfaces here
+        # before it reaches a consumer.
+        go: ["1.25.x", "stable"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+
+      # GOTOOLCHAIN=local is the consumer posture: the module must build and
+      # pass on the toolchain in the matrix cell itself, never by silently
+      # downloading a newer one.
+      - name: Test with race detector
+        run: GOTOOLCHAIN=local go test -race ./...
+        env:
+          GOTOOLCHAIN: local
+
+  consumer-compat:
+    name: Minimum Go version consumer build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25.x"
+          cache: true
+
+      # The documented contract is "Go 1.25 or newer". What matters is not how
+      # this repository builds itself — its toolchain directive selects the
+      # latest patched toolchain — but whether a consumer module on the
+      # minimum version can build against it. Build exactly that consumer.
+      - name: Build a consumer module with the minimum toolchain
+        run: |
+          consumer="$(mktemp -d)"
+          cd "$consumer"
+          cat > go.mod <<'EOF'
+          module consumer-compat-check
+
+          go 1.25
+
+          require github.com/gravixlayer/gravixlayer-go v0.0.0
+
+          replace github.com/gravixlayer/gravixlayer-go => REPO_PATH
+          EOF
+          sed -i "s|REPO_PATH|$GITHUB_WORKSPACE|" go.mod
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"fmt"
+
+          	gravixlayer "github.com/gravixlayer/gravixlayer-go"
+          )
+
+          func main() {
+          	fmt.Println("sdk version:", gravixlayer.Version)
+          }
+          EOF
+          GOTOOLCHAIN=local GOFLAGS=-mod=mod go build ./...
+
+  docker-verification:
+    name: Reproducible Docker verification image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build verification image
+        run: docker build .

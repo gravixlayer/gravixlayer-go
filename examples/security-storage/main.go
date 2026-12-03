@@ -1,0 +1,83 @@
+// Command security-storage demonstrates network policies, managed buckets,
+// runtime attachment, and mount lifecycle. Resource names are made unique by
+// the caller through the environment when account policy requires it.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	gravixlayer "github.com/gravixlayer/gravixlayer-go"
+)
+
+func main() {
+	client, err := gravixlayer.NewClient()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	policy, err := client.NetworkPolicies.Create(ctx, "go-sdk-example-policy", gravixlayer.CreateNetworkPolicyOptions{
+		EgressMode:  "allowlist",
+		Description: "Allow HTTPS to one documentation host",
+		Rules: []gravixlayer.NetworkPolicyRuleInput{{
+			Destination: "example.com",
+			Port:        443,
+			Protocol:    "tcp",
+		}},
+	})
+	if err != nil {
+		log.Fatalf("create network policy: %v", err)
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if _, err := client.NetworkPolicies.Delete(cleanup, policy.ID, ""); err != nil {
+			log.Printf("delete policy %s: %v", policy.ID, err)
+		}
+	}()
+	fmt.Println("policy:", policy.ID)
+
+	bucket, err := client.Storage.Buckets.Create(ctx, "go-sdk-example-bucket", gravixlayer.CreateBucketOptions{})
+	if err != nil {
+		log.Fatalf("create bucket: %v", err)
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if _, err := client.Storage.Buckets.Delete(cleanup, bucket.ID); err != nil {
+			log.Printf("delete bucket %s: %v", bucket.ID, err)
+		}
+	}()
+	fmt.Println("bucket:", bucket.ID)
+
+	runtime, err := client.Runtime.Create(ctx, gravixlayer.CreateRuntimeOptions{
+		Template:         "base-small",
+		NetworkPolicyIDs: []string{policy.ID},
+		Mounts: []gravixlayer.MountInput{{
+			Kind:   "bucket",
+			Bucket: bucket.ID,
+			Path:   "/data",
+			Mode:   "rw",
+		}},
+	})
+	if err != nil {
+		log.Fatalf("create runtime: %v", err)
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if _, err := client.Runtime.Kill(cleanup, runtime.RuntimeID); err != nil {
+			log.Printf("kill runtime %s: %v", runtime.RuntimeID, err)
+		}
+	}()
+	mounts, err := client.Storage.Mounts.List(ctx, runtime.RuntimeID)
+	if err != nil {
+		log.Fatalf("list mounts: %v", err)
+	}
+	fmt.Println("mounts:", len(mounts.Mounts))
+}

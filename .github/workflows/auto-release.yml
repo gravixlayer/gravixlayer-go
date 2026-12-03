@@ -1,0 +1,158 @@
+name: Auto Release
+
+# Commit-convention driven versioning, mirroring the Python SDK's automation.
+# A push to main whose commit message starts with a release prefix versions,
+# tags, and pushes the release; the tag push then drives release.yml, which
+# verifies and publishes. Nothing publishes from this workflow itself.
+#
+#   patch: <notes>    bump patch and release (0.1.0 -> 0.1.1)
+#   minor: <notes>    bump minor and release (0.1.0 -> 0.2.0)
+#   major: <notes>    bump major and release (0.1.0 -> 1.0.0)   [see note]
+#   release: <notes>  release the current version constant as-is, no bump
+#
+# Note on major: Go modules require a /vN module-path suffix at v2.0.0 and
+# beyond. The automation refuses the bump across that boundary — crossing it
+# is a module-path migration, not a version edit. Do it deliberately.
+#
+# Every release commit moves the changelog's Unreleased content into a dated
+# section for the new version, so release.yml's notes extraction always has
+# a finalized section to publish.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "patch, minor, or release (publish current as-is)"
+        required: true
+        type: choice
+        options: [patch, minor, release]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Version, tag, and push
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          msg="$(git log -1 --pretty=%B)"
+
+          # Loop prevention: our own bump commits must never retrigger.
+          case "$msg" in
+              Bump\ version:*) echo "mode=skip" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+
+          case "$msg" in
+              patch:*)   echo "mode=patch"   >> "$GITHUB_OUTPUT" ;;
+              minor:*)   echo "mode=minor"   >> "$GITHUB_OUTPUT" ;;
+              major:*)   echo "mode=major"   >> "$GITHUB_OUTPUT" ;;
+              release:*) echo "mode=release" >> "$GITHUB_OUTPUT" ;;
+              *)         echo "mode=skip"    >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Compute the new version
+        if: steps.mode.outputs.mode != 'skip'
+        id: bump
+        run: |
+          mode="${{ steps.mode.outputs.mode }}"
+          current="$(grep -E '^const Version = "' client.go | sed -E 's/^const Version = "([^"]+)".*/\1/')"
+          if [ -z "$current" ]; then
+              echo "no Version constant found in client.go" >&2
+              exit 1
+          fi
+          echo "current version: $current"
+
+          if [ "$mode" = "release" ]; then
+              new="$current"
+          else
+              case "$current" in
+                  *-*) echo "auto-release does not bump from a prerelease ($current); finish the release line first" >&2; exit 1 ;;
+              esac
+              IFS='.' read -r major minor patchn <<< "$current"
+              case "$mode" in
+                  major)
+                      echo "refusing to auto-bump across the major boundary: v2+ requires the /vN module-path suffix — a module migration, not a version edit" >&2
+                      exit 1
+                      ;;
+                  minor) minor=$((minor + 1)); patchn=0 ;;
+                  patch) patchn=$((patchn + 1)) ;;
+              esac
+              new="$major.$minor.$patchn"
+          fi
+
+          if git rev-parse "v$new" >/dev/null 2>&1 || git ls-remote --tags origin "v$new" | grep -q .; then
+              echo "tag v$new already exists — nothing to release" >&2
+              exit 1
+          fi
+          echo "new version: $new"
+          echo "new_version=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Apply version and finalize the changelog section
+        if: steps.mode.outputs.mode != 'skip'
+        env:
+          NEW_VERSION: ${{ steps.bump.outputs.new_version }}
+        run: |
+          set -e
+          sed -i.bak -E "s/^const Version = \"[^\"]+\"/const Version = \"$NEW_VERSION\"/" client.go
+          rm -f client.go.bak
+          grep -E '^const Version = ' client.go
+
+          # Move everything under ## [Unreleased] into a dated section for the
+          # new version, leaving a fresh empty Unreleased in place. If the
+          # section for this version already exists (a manually finalized
+          # changelog), leave it exactly as written.
+          if grep -qE "^## \[${NEW_VERSION}\]" CHANGELOG.md; then
+              echo "changelog already has a [${NEW_VERSION}] section — leaving it as written"
+          else
+              date="$(date -u +%Y-%m-%d)"
+              awk -v version="$NEW_VERSION" -v date="$date" '
+                  BEGIN { done=0 }
+                  /^## \[Unreleased\]/ && !done {
+                      print "## [Unreleased]"
+                      print ""
+                      print "## [" version "] - " date
+                      done=1
+                      next
+                  }
+                  { print }
+              ' CHANGELOG.md > CHANGELOG.md.new
+              mv CHANGELOG.md.new CHANGELOG.md
+          fi
+
+      - name: Commit, tag, and push
+        if: steps.mode.outputs.mode != 'skip'
+        env:
+          NEW_VERSION: ${{ steps.bump.outputs.new_version }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add client.go CHANGELOG.md
+          if ! git diff --cached --quiet; then
+              git commit -m "Bump version: v$NEW_VERSION"
+          fi
+
+          git pull --rebase origin main
+          git push origin main
+
+          git tag "v$NEW_VERSION"
+          git push origin "v$NEW_VERSION"
+          echo "tag v$NEW_VERSION pushed — release.yml now verifies and publishes"
+
+      - name: Skip notice
+        if: steps.mode.outputs.mode == 'skip'
+        run: echo "not a release commit — push did not start with patch:/minor:/major:/release:"

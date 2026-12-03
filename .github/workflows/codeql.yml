@@ -1,0 +1,34 @@
+name: CodeQL
+
+# Security analysis for the public repository. CodeQL is additive assurance
+# on top of staticcheck and govulncheck in scripts/verify.sh — it reasons
+# about dataflow (taint paths) rather than pattern shapes, which is the class
+# of issue a credential-handling SDK most needs ruled out.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly re-analysis: the query packs improve even when the code does not.
+    - cron: "0 6 * * 1"
+
+permissions:
+  security-events: write
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: go
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: github/codeql-action/analyze@v3

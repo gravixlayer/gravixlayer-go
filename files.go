@@ -1,0 +1,688 @@
+package gravixlayer
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	defaultWorkingDir       = "/workspace"
+	writeJSONMaxBytes       = 1024 * 1024
+	uploadChunkBytes        = 64 * 1024 * 1024
+	downloadChunkBytes      = 64 * 1024 * 1024
+	defaultWriteConcurrency = 8
+)
+
+type RuntimeFilesService struct{ client *Client }
+
+type FileReadResponse struct {
+	Content       string `json:"content"`
+	Path          string `json:"path,omitempty"`
+	Size          int64  `json:"size,omitempty"`
+	ContentBase64 string `json:"content_base64,omitempty"`
+}
+type FileWriteResponse struct {
+	Message      string `json:"message"`
+	Path         string `json:"path,omitempty"`
+	BytesWritten int64  `json:"bytes_written,omitempty"`
+}
+type WriteResult struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Size  int64  `json:"size,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+type FileDeleteResponse struct {
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+}
+type FileInfo struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	IsDir       bool   `json:"is_dir"`
+	ModifiedAt  string `json:"modified_at"`
+	Mode        string `json:"mode,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Permissions string `json:"permissions,omitempty"`
+}
+type FileListResponse struct {
+	Files []FileInfo `json:"files"`
+}
+type FileGetInfoResponse struct {
+	Exists bool      `json:"exists"`
+	Info   *FileInfo `json:"info,omitempty"`
+}
+type DirectoryCreateResponse struct {
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+	Success bool   `json:"success,omitempty"`
+}
+type SetPermissionsResponse struct {
+	Message string `json:"message"`
+	Success bool   `json:"success"`
+}
+type FileMoveResponse struct {
+	Success     bool      `json:"success"`
+	Source      string    `json:"source"`
+	Destination string    `json:"destination"`
+	Entry       *FileInfo `json:"entry,omitempty"`
+}
+type FileCopyResponse struct {
+	Success     bool      `json:"success"`
+	Source      string    `json:"source"`
+	Destination string    `json:"destination"`
+	Entry       *FileInfo `json:"entry,omitempty"`
+}
+type ChangeOwnerResponse struct {
+	Success bool   `json:"success"`
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+type WatchEvent struct {
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	NewPath   string `json:"new_path,omitempty"`
+	WatcherID string `json:"watcher_id,omitempty"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+type FileSearchMatch struct {
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Column  int    `json:"column"`
+	Content string `json:"content"`
+}
+type FileFindResponse struct {
+	Success      bool              `json:"success"`
+	Matches      []FileSearchMatch `json:"matches"`
+	Truncated    bool              `json:"truncated"`
+	FilesScanned int               `json:"files_scanned"`
+}
+type FileReplaceEntry struct {
+	Path         string `json:"path"`
+	Replacements int    `json:"replacements"`
+}
+type FileReplaceResponse struct {
+	Success           bool               `json:"success"`
+	Files             []FileReplaceEntry `json:"files"`
+	TotalReplacements int                `json:"total_replacements"`
+	FilesScanned      int                `json:"files_scanned"`
+	DryRun            bool               `json:"dry_run"`
+}
+type FileUploadResponse struct {
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+}
+type WriteFilesResponse struct {
+	Files          []WriteResult `json:"files"`
+	PartialFailure bool          `json:"partial_failure"`
+}
+
+type WriteEntry struct {
+	Path string
+	Data []byte
+	Mode string
+	User string
+}
+type WriteManyOptions struct {
+	User        string
+	Mode        string
+	Append      *bool
+	Concurrency int
+}
+
+func (s *RuntimeFilesService) prepare(runtimeID, p string) error {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return err
+	}
+	return validateRemotePath(p)
+}
+
+func (s *RuntimeFilesService) Read(ctx context.Context, runtimeID, p string, offset, length int64, options ...CallOption) (*FileReadResponse, error) {
+	if offset < 0 || length < 0 {
+		return nil, invalidf("offset and length must be non-negative")
+	}
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	body := map[string]any{"path": p}
+	if offset > 0 {
+		body["offset"] = offset
+	}
+	if length > 0 {
+		body["length"] = length
+	}
+	var out FileReadResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/read", jsonBody{body}, &out, options...)
+	if err != nil {
+		return nil, err
+	}
+	if out.Size == 0 && out.Content != "" {
+		out.Size = int64(len(out.Content))
+	}
+	if out.Size == 0 && out.ContentBase64 != "" {
+		if b, e := base64.StdEncoding.DecodeString(out.ContentBase64); e == nil {
+			out.Size = int64(len(b))
+		}
+	}
+	return &out, nil
+}
+
+type WriteFileOptions struct{ Append *bool }
+
+func (s *RuntimeFilesService) Write(ctx context.Context, runtimeID, p, content string, options WriteFileOptions, callOptions ...CallOption) (*FileWriteResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	encoded, _ := json.Marshal(content)
+	if len(encoded) > writeJSONMaxBytes {
+		result, err := s.Upload(ctx, runtimeID, p, []byte(content), UploadOptions{Append: options.Append}, callOptions...)
+		if err != nil {
+			return nil, err
+		}
+		return &FileWriteResponse{Message: "written", Path: result.Path, BytesWritten: result.Size}, nil
+	}
+	body := map[string]any{"path": p, "content": content}
+	if options.Append != nil {
+		body["append"] = *options.Append
+	}
+	var out FileWriteResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/write", jsonBody{body}, &out, callOptions...)
+	if out.BytesWritten == 0 {
+		out.BytesWritten = int64(len(content))
+	}
+	if out.Path == "" {
+		out.Path = p
+	}
+	return &out, err
+}
+
+func (s *RuntimeFilesService) Delete(ctx context.Context, runtimeID, p string, recursive bool, options ...CallOption) (*FileDeleteResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	var out FileDeleteResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/delete", jsonBody{map[string]any{"path": p, "recursive": recursive}}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) List(ctx context.Context, runtimeID, p string, options ...CallOption) (*FileListResponse, error) {
+	if p == "" {
+		p = defaultWorkingDir
+	}
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	var out FileListResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/list", jsonBody{map[string]any{"path": p}}, &out, options...)
+	return &out, err
+}
+
+type UploadOptions struct {
+	User   string
+	Mode   string
+	Append *bool
+}
+
+func multipartBody(field, name string, data []byte, fields map[string]string) ([]byte, string, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if v != "" {
+			if err := w.WriteField(k, v); err != nil {
+				return nil, "", err
+			}
+		}
+	}
+	part, err := w.CreateFormFile(field, name)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, "", err
+	}
+	if err := w.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), w.FormDataContentType(), nil
+}
+
+func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, data []byte, options UploadOptions, callOptions ...CallOption) (*WriteResult, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	name := path.Base(p)
+	query := url.Values{"path": []string{p}}
+	if options.User != "" {
+		query.Set("username", options.User)
+	}
+	if options.Mode != "" {
+		query.Set("mode", options.Mode)
+	}
+	chunks := max(1, (len(data)+uploadChunkBytes-1)/uploadChunkBytes)
+	var result *WriteResult
+	for index := 0; index < chunks; index++ {
+		end := min(len(data), (index+1)*uploadChunkBytes)
+		part := data[index*uploadChunkBytes : end]
+		body, ct, err := multipartBody("file", name, part, nil)
+		if err != nil {
+			return nil, err
+		}
+		q := cloneValues(query)
+		appendChunk := index > 0 || (options.Append != nil && *options.Append)
+		if index == 0 && options.Append != nil || index > 0 {
+			q.Set("append", strconv.FormatBool(appendChunk))
+		}
+		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files?"+q.Encode(), rawBody{contentType: ct, body: body}, callOptions...)
+		if err != nil {
+			return nil, err
+		}
+		result = parseFirstUploadedFile(dataOut, p, name, int64(len(data)))
+	}
+	if result == nil {
+		result = &WriteResult{Path: p, Name: name, Type: "file", Size: int64(len(data))}
+	}
+	return result, nil
+}
+func cloneValues(v url.Values) url.Values {
+	out := make(url.Values, len(v))
+	for k, x := range v {
+		out[k] = append([]string(nil), x...)
+	}
+	return out
+}
+func parseFirstUploadedFile(data []byte, p, name string, size int64) *WriteResult {
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return &WriteResult{Path: p, Name: name, Type: "file", Size: size}
+	}
+	var obj map[string]any
+	switch x := raw.(type) {
+	case []any:
+		if len(x) > 0 {
+			obj, _ = x[0].(map[string]any)
+		}
+	case map[string]any:
+		if files, ok := x["files"].([]any); ok && len(files) > 0 {
+			obj, _ = files[0].(map[string]any)
+		} else {
+			obj = x
+		}
+	}
+	out := &WriteResult{Path: p, Name: name, Type: "file", Size: size}
+	if obj != nil {
+		if v, ok := obj["path"].(string); ok && v != "" {
+			out.Path = v
+		}
+		if v, ok := obj["name"].(string); ok && v != "" {
+			out.Name = v
+		}
+		if v, ok := obj["type"].(string); ok && v != "" {
+			out.Type = v
+		}
+		if v, ok := obj["size"].(float64); ok {
+			out.Size = int64(v)
+		}
+	}
+	return out
+}
+
+func (s *RuntimeFilesService) WriteMany(ctx context.Context, runtimeID string, entries []WriteEntry, options WriteManyOptions, callOptions ...CallOption) (*WriteFilesResponse, error) {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return &WriteFilesResponse{Files: []WriteResult{}}, nil
+	}
+	for _, entry := range entries {
+		if err := validateRemotePath(entry.Path); err != nil {
+			return nil, err
+		}
+	}
+	workers := options.Concurrency
+	if workers <= 0 {
+		workers = defaultWriteConcurrency
+	}
+	workers = min(workers, len(entries))
+	files := make([]WriteResult, len(entries))
+	failures := make([]error, len(entries))
+	next := make(chan int, len(entries))
+	for i := range entries {
+		next <- i
+	}
+	close(next)
+	var wg sync.WaitGroup
+	var fatalMu sync.Mutex
+	var fatalErr error
+	setFatal := func(err error) {
+		fatalMu.Lock()
+		if fatalErr == nil {
+			fatalErr = err
+		}
+		fatalMu.Unlock()
+	}
+	getFatal := func() error {
+		fatalMu.Lock()
+		defer fatalMu.Unlock()
+		return fatalErr
+	}
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range next {
+				if getFatal() != nil {
+					continue
+				}
+				entry := entries[index]
+				up := UploadOptions{User: firstNonEmpty(entry.User, options.User), Mode: firstNonEmpty(entry.Mode, options.Mode), Append: options.Append}
+				result, err := s.Upload(ctx, runtimeID, entry.Path, entry.Data, up, callOptions...)
+				if err != nil {
+					var apiErr *Error
+					if !asAPIError(err, &apiErr) || apiErr.Status == 0 {
+						// Transport, timeout, and cancellation failures are not
+						// file-specific. They invalidate the whole batch, just
+						// as in the reference SDKs.
+						setFatal(err)
+						continue
+					}
+					failures[index] = err
+					files[index] = WriteResult{Path: entry.Path, Name: path.Base(entry.Path), Type: "file", Error: err.Error()}
+				} else {
+					files[index] = *result
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := getFatal(); err != nil {
+		return nil, err
+	}
+	failed := 0
+	var first error
+	for _, err := range failures {
+		if err != nil {
+			failed++
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	if first != nil && failed == len(entries) {
+		return nil, first
+	}
+	return &WriteFilesResponse{Files: files, PartialFailure: failed > 0}, nil
+}
+func asAPIError(err error, target **Error) bool {
+	return errors.As(err, target)
+}
+
+func (s *RuntimeFilesService) CreateDirectory(ctx context.Context, runtimeID, p string, recursive bool, mode string, options ...CallOption) (*DirectoryCreateResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	body := map[string]any{"path": p, "recursive": recursive}
+	if mode != "" {
+		body["mode"] = mode
+	}
+	var out DirectoryCreateResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/create-directory", jsonBody{body}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) GetInfo(ctx context.Context, runtimeID, p string, options ...CallOption) (*FileGetInfoResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	var out FileGetInfoResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/info", jsonBody{map[string]any{"path": p}}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) SetPermissions(ctx context.Context, runtimeID, p, mode string, options ...CallOption) (*SetPermissionsResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	if mode == "" {
+		return nil, invalidf("mode must not be empty")
+	}
+	var out SetPermissionsResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/set-mode", jsonBody{map[string]any{"path": p, "mode": mode}}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) Move(ctx context.Context, runtimeID, source, destination string, overwrite bool, options ...CallOption) (*FileMoveResponse, error) {
+	if err := s.prepare(runtimeID, source); err != nil {
+		return nil, err
+	}
+	if err := validateRemotePath(destination); err != nil {
+		return nil, err
+	}
+	var out FileMoveResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/move", jsonBody{map[string]any{"source": source, "destination": destination, "overwrite": overwrite}}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) Copy(ctx context.Context, runtimeID, source, destination string, recursive, overwrite bool, options ...CallOption) (*FileCopyResponse, error) {
+	if err := s.prepare(runtimeID, source); err != nil {
+		return nil, err
+	}
+	if err := validateRemotePath(destination); err != nil {
+		return nil, err
+	}
+	var out FileCopyResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/copy", jsonBody{map[string]any{"source": source, "destination": destination, "recursive": recursive, "overwrite": overwrite}}, &out, options...)
+	return &out, err
+}
+func (s *RuntimeFilesService) Chown(ctx context.Context, runtimeID, p, user, group string, recursive bool, options ...CallOption) (*ChangeOwnerResponse, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	if user == "" && group == "" {
+		return nil, invalidf("at least one of user or group is required")
+	}
+	var out ChangeOwnerResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/chown", jsonBody{map[string]any{"path": p, "user": user, "group": group, "recursive": recursive}}, &out, options...)
+	return &out, err
+}
+
+type WatchStream struct {
+	body    io.Closer
+	decoder *SSEDecoder
+}
+
+func (s *WatchStream) Close() error {
+	if s == nil || s.body == nil {
+		return nil
+	}
+	return s.body.Close()
+}
+func (s *WatchStream) Recv() (*WatchEvent, error) {
+	for {
+		raw, err := s.decoder.Next()
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(raw.Data) == "" {
+			continue
+		}
+		var out WatchEvent
+		if json.Unmarshal([]byte(raw.Data), &out) != nil {
+			continue
+		}
+		if out.Type == "error" {
+			return nil, connectionError(fmt.Errorf("watch stream error: %s", out.Message))
+		}
+		return &out, nil
+	}
+}
+func (s *RuntimeFilesService) Watch(ctx context.Context, runtimeID, p string, recursive bool, options ...CallOption) (*WatchStream, error) {
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	resp, err := s.client.stream(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/watch", jsonBody{map[string]any{"path": p, "recursive": recursive}}, options...)
+	if err != nil {
+		return nil, err
+	}
+	return &WatchStream{body: resp.Body, decoder: NewSSEDecoder(resp.Body)}, nil
+}
+
+type FindOptions struct {
+	Pattern       string
+	Glob          string
+	Regex         bool
+	CaseSensitive bool
+	IncludeHidden bool
+	MaxResults    int
+	MaxDepth      int
+}
+
+func (s *RuntimeFilesService) Find(ctx context.Context, runtimeID, p string, options FindOptions, callOptions ...CallOption) (*FileFindResponse, error) {
+	if strings.TrimSpace(options.Pattern) == "" && strings.TrimSpace(options.Glob) == "" {
+		return nil, invalidf("at least one of content pattern or filename glob is required")
+	}
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	body := map[string]any{"path": p, "regex": options.Regex, "case_sensitive": options.CaseSensitive, "include_hidden": options.IncludeHidden}
+	if options.Pattern != "" {
+		body["pattern"] = options.Pattern
+	}
+	if options.Glob != "" {
+		body["glob"] = options.Glob
+	}
+	if options.MaxResults > 0 {
+		body["max_results"] = options.MaxResults
+	}
+	if options.MaxDepth > 0 {
+		body["max_depth"] = options.MaxDepth
+	}
+	var out FileFindResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/find", jsonBody{body}, &out, callOptions...)
+	return &out, err
+}
+
+type ReplaceOptions struct {
+	Glob          string
+	Regex         bool
+	CaseSensitive bool
+	IncludeHidden bool
+	MaxDepth      int
+	DryRun        bool
+}
+
+func (s *RuntimeFilesService) Replace(ctx context.Context, runtimeID, p, pattern, replacement string, options ReplaceOptions, callOptions ...CallOption) (*FileReplaceResponse, error) {
+	if strings.TrimSpace(pattern) == "" {
+		return nil, invalidf("replace pattern must not be empty")
+	}
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	body := map[string]any{"path": p, "pattern": pattern, "replacement": replacement, "regex": options.Regex, "case_sensitive": options.CaseSensitive, "include_hidden": options.IncludeHidden, "dry_run": options.DryRun}
+	if options.Glob != "" {
+		body["glob"] = options.Glob
+	}
+	if options.MaxDepth > 0 {
+		body["max_depth"] = options.MaxDepth
+	}
+	var out FileReplaceResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files/replace", jsonBody{body}, &out, callOptions...)
+	return &out, err
+}
+func (s *RuntimeFilesService) UploadFile(ctx context.Context, runtimeID string, data []byte, p string, options ...CallOption) (*FileUploadResponse, error) {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return nil, err
+	}
+	name := "upload"
+	if p != "" {
+		if err := validateRemotePath(p); err != nil {
+			return nil, err
+		}
+		name = path.Base(p)
+	}
+	chunks := max(1, (len(data)+uploadChunkBytes-1)/uploadChunkBytes)
+	var response *FileUploadResponse
+	for index := 0; index < chunks; index++ {
+		end := min(len(data), (index+1)*uploadChunkBytes)
+		fields := map[string]string{}
+		if p != "" {
+			fields["path"] = p
+		}
+		body, ct, err := multipartBody("file", name, data[index*uploadChunkBytes:end], fields)
+		if err != nil {
+			return nil, err
+		}
+		endpoint := "runtime/" + runtimeID + "/upload"
+		if index > 0 {
+			endpoint += "?append=true"
+		}
+		var out FileUploadResponse
+		if err := s.client.do(ctx, http.MethodPost, agentsService, endpoint, rawBody{ct, body}, &out, options...); err != nil {
+			return nil, err
+		}
+		if out.Path == "" {
+			out.Path = p
+		}
+		if out.Size == 0 {
+			out.Size = int64(len(data))
+		}
+		response = &out
+	}
+	if response == nil {
+		response = &FileUploadResponse{Path: p}
+	}
+	return response, nil
+}
+func (s *RuntimeFilesService) Download(ctx context.Context, runtimeID, p string, offset, length int64, options ...CallOption) ([]byte, error) {
+	if offset < 0 || length < 0 {
+		return nil, invalidf("offset and length must be non-negative")
+	}
+	if err := s.prepare(runtimeID, p); err != nil {
+		return nil, err
+	}
+	get := func(off, n int64) ([]byte, error) {
+		q := url.Values{"path": []string{p}}
+		if off != 0 {
+			q.Set("offset", strconv.FormatInt(off, 10))
+		}
+		if n > 0 {
+			q.Set("length", strconv.FormatInt(n, 10))
+		}
+		return s.client.doBytes(ctx, http.MethodGet, agentsService, "runtime/"+runtimeID+"/download?"+q.Encode(), nil, options...)
+	}
+	if length > 0 {
+		return get(offset, length)
+	}
+	var out []byte
+	at := offset
+	for {
+		part, err := get(at, downloadChunkBytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+		at += int64(len(part))
+		if len(part) < downloadChunkBytes {
+			break
+		}
+	}
+	return out, nil
+}
+func (s *RuntimeFilesService) DownloadText(ctx context.Context, runtimeID, p string, offset, length int64, options ...CallOption) (string, error) {
+	b, err := s.Download(ctx, runtimeID, p, offset, length, options...)
+	return string(b), err
+}
+
+// FormatFileMode renders permission bits as the four-digit octal string the
+// API accepts (for example 0644).
+func FormatFileMode(mode uint32) string { return fmt.Sprintf("%04o", mode&0o7777) }

@@ -1,0 +1,158 @@
+name: Release
+
+# Triggered by pushing a semver tag — either produced by the auto-release
+# workflow, by scripts/release.sh, or manually. A tag is immutable once the
+# proxy sees it, so every gate re-runs here on the exact tagged commit before
+# anything is published.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify, publish, and index
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Defense in depth: however the tag was created, it must agree with the
+      # version constant and a finalized changelog section before anything is
+      # published. Semver shape is enforced too, so a mistyped tag fails fast
+      # rather than imprinting a malformed version on the proxy forever.
+      - name: Validate release metadata
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "Tag '$TAG' is not semver (vMAJOR.MINOR.PATCH[-prerelease])" >&2
+              exit 1
+          fi
+          constant="$(grep -E '^const Version = "' client.go | sed -E 's/^const Version = "([^"]+)".*/\1/')"
+          if [ "$constant" != "$version" ]; then
+              echo "Version constant is '$constant' but tag is '$TAG'" >&2
+              exit 1
+          fi
+          if ! grep -qE "^## \[${version}\]" CHANGELOG.md; then
+              echo "CHANGELOG.md has no '## [${version}]' section" >&2
+              exit 1
+          fi
+          case "$version" in
+              *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+              *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+        id: meta
+
+      - name: Run all verification gates
+        run: ./scripts/verify.sh
+
+      # Release notes are the changelog section for this version, extracted
+      # mechanically so published notes can never diverge from the changelog.
+      - name: Extract changelog section
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          awk -v version="$version" '
+              $0 ~ "^## \\[" version "\\]" { capture=1; next }
+              capture && /^## / { exit }
+              capture { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+              echo "changelog section for ${version} is empty" >&2
+              exit 1
+          fi
+
+      # Prerelease versions are published as GitHub prereleases so the
+      # `latest` release pointer stays on the newest stable tag — the same
+      # channel discipline the other SDKs apply through registry dist-tags.
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          args=(--title "$TAG" --notes-file release-notes.md)
+          if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+          fi
+          gh release create "$TAG" "${args[@]}"
+
+      # Querying the proxy is what triggers indexing; pkg.go.dev mirrors the
+      # proxy. Poll bounded — indexing is lazy and automatic either way, so
+      # a slow proxy must never fail an already-published release.
+      - name: Trigger Go module proxy indexing
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          module="github.com/gravixlayer/gravixlayer-go"
+          for _ in $(seq 1 24); do
+              if GOPROXY="https://proxy.golang.org" GOFLAGS=-mod=mod \
+                  go list -m "${module}@${TAG}" >/dev/null 2>&1; then
+                  echo "indexed: https://pkg.go.dev/${module}@${TAG}"
+                  exit 0
+              fi
+              sleep 5
+          done
+          echo "::warning::proxy indexing not confirmed within two minutes; it completes lazily on first fetch"
+
+  consumer-proof:
+    # The ultimate release gate: build a consumer module that resolves the
+    # just-published version from the public proxy — no replace directive,
+    # no local path, exactly what a user's `go get` does. If this passes,
+    # the release is consumable by construction.
+    name: Verify the published module is consumable
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25.x"
+
+      - name: Build a clean consumer against the published version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          consumer="$(mktemp -d)"
+          cd "$consumer"
+          cat > go.mod <<'EOF'
+          module release-consumer-proof
+
+          go 1.25
+          EOF
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"fmt"
+
+          	gravixlayer "github.com/gravixlayer/gravixlayer-go"
+          )
+
+          func main() {
+          	fmt.Println("consumed sdk version:", gravixlayer.Version)
+          }
+          EOF
+          # The default GOSUMDB verification stays on: a successful fetch here
+          # proves not only availability but that the proxy's signed checksum
+          # log accepted the module — tampering would fail this step.
+          for attempt in 1 2 3 4 5 6; do
+              if GOPROXY="https://proxy.golang.org" GOFLAGS=-mod=mod \
+                  go get "github.com/gravixlayer/gravixlayer-go@${TAG}" 2>&1; then
+                  break
+              fi
+              echo "proxy not serving yet (attempt $attempt); waiting"
+              sleep 20
+          done
+          GOPROXY="https://proxy.golang.org" GOFLAGS=-mod=mod go build ./...
+          echo "consumer build against ${TAG} succeeded — release is consumable"

@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # The SDK has zero Go runtime dependencies by design; the only externally
+  # pinned inputs are the GitHub Actions themselves.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

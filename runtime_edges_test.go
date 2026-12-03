@@ -1,0 +1,203 @@
+package gravixlayer
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRuntimeRequestBodySerialization(t *testing.T) {
+	mount := MountInput{Kind: "bucket", Path: "/mnt/data", Bucket: "bucket", Mode: "rw", Required: Ptr(true)}
+	o := CreateRuntimeOptions{Cloud: "c", Region: "r", Template: "tpl", TimeoutSeconds: Ptr(30), EnvVars: map[string]string{"A": "B"}, Metadata: map[string]any{"x": 1}, InternetAccess: Ptr(false), Providers: []string{"p"}, NetworkPolicyIDs: []string{"np"}, Mounts: []MountInput{mount}}
+	body, err := o.body("dc", "dr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"cloud", "region", "template", "timeout", "env_vars", "metadata", "internet_access", "providers", "network_policy_ids", "mounts"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("missing key %s in %v", key, body)
+		}
+	}
+	if body["cloud"] != "c" || body["timeout"] != 30 || body["internet_access"] != false {
+		t.Fatalf("body=%v", body)
+	}
+	if _, err := (&CreateRuntimeOptions{}).body("", "r"); err == nil {
+		t.Fatal("missing cloud accepted")
+	}
+	if _, err := (&CreateRuntimeOptions{}).body("c", ""); err == nil {
+		t.Fatal("missing region accepted")
+	}
+	if _, err := (&CreateRuntimeOptions{Template: "x", Snapshot: "s"}).body("c", "r"); err == nil {
+		t.Fatal("template+snapshot accepted")
+	}
+	if _, err := (&CreateRuntimeOptions{Mounts: make([]MountInput, 9)}).body("c", "r"); err == nil {
+		t.Fatal("9 mounts accepted")
+	}
+	if _, err := (&CreateRuntimeOptions{Mounts: []MountInput{{Kind: "bad", Path: "/mnt/x"}}}).body("c", "r"); err == nil {
+		t.Fatal("invalid mount accepted")
+	}
+
+	cmd := RunCommandOptions{Command: "echo", Args: []string{"x"}, WorkingDir: "/workspace", Environment: map[string]string{"A": "B"}, TimeoutSeconds: Ptr(2), User: "root"}
+	cb, err := cmd.body()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cb["timeout"] != 2000 || cb["working_dir"] != "/workspace" || cb["user"] != "root" {
+		t.Fatalf("command body=%v", cb)
+	}
+	if _, err := (RunCommandOptions{}).body(); err == nil {
+		t.Fatal("empty command accepted")
+	}
+	if got := commandCallOptions(Ptr(2), nil); len(got) != 1 {
+		t.Fatal("timeout call option missing")
+	}
+	if got := commandCallOptions(Ptr(0), nil); len(got) != 0 {
+		t.Fatal("zero timeout created call option")
+	}
+
+	code := RunCodeOptions{Code: "print(1)", Language: "python", ContextID: "ctx", Environment: map[string]string{"A": "B"}, TimeoutSeconds: Ptr(2)}
+	xb, err := code.body()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if xb["timeout"] != 2 || xb["context_id"] != "ctx" {
+		t.Fatalf("code body=%v", xb)
+	}
+	if _, err := (RunCodeOptions{}).body(); err == nil {
+		t.Fatal("empty code accepted")
+	}
+}
+
+func TestRuntimeStreamsAndHandlesCoverage(t *testing.T) {
+	client, closeServer := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.Contains(path, "/commands/run") && r.URL.Query().Get("stream") == "true" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			fmt.Fprint(w, "data: {\"type\":\"stdout\",\"data\":\"out\"}\n\ndata: {\"type\":\"stderr\",\"data\":\"err\"}\n\ndata: {\"type\":\"end\",\"exit_code\":0,\"duration_ms\":7}\n\n")
+			return
+		}
+		if strings.Contains(path, "/code/run") && r.URL.Query().Get("stream") == "true" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			fmt.Fprint(w, "data: {\"type\":\"stdout\",\"text\":\"out\"}\n\ndata: {\"type\":\"stderr\",\"text\":\"err\"}\n\ndata: {\"type\":\"result\",\"result\":{\"text\":\"1\"}}\n\ndata: {\"type\":\"end\"}\n\n")
+			return
+		}
+		if strings.Contains(path, "/commands/") && strings.HasSuffix(path, "/stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			fmt.Fprint(w, "data: {\"type\":\"stdout\",\"data\":\"bg\"}\n\ndata: {\"type\":\"end\",\"exit_code\":0,\"duration_ms\":3}\n\n")
+			return
+		}
+		if strings.HasSuffix(path, "/commands/run") {
+			writeJSON(t, w, 200, map[string]any{"stdout": "done", "stderr": "e", "exit_code": 0, "duration_ms": 2, "success": true})
+			return
+		}
+		if strings.HasSuffix(path, "/commands") {
+			writeJSON(t, w, 200, map[string]any{"commands": []any{map[string]any{"pid": 42, "command": "x", "status": "running"}}})
+			return
+		}
+		if strings.Contains(path, "/commands/42") {
+			writeJSON(t, w, 200, map[string]any{"pid": 42, "command": "x", "status": "exited", "exit_code": 0})
+			return
+		}
+		writeJSON(t, w, 404, map[string]any{"message": "not found"})
+	})
+	defer closeServer()
+	ctx := context.Background()
+	var stdout, stderr string
+	var exits []int
+	res, err := client.Runtime.RunCommandStreaming(ctx, testRuntimeID, RunCommandOptions{Command: "x"}, CommandHandlers{OnStdout: func(s string) { stdout += s }, OnStderr: func(s string) { stderr += s }, OnExit: func(code int) { exits = append(exits, code) }})
+	if err != nil || res.Stdout != "out" || res.Stderr != "err" || stdout != "out" || len(exits) != 1 || !res.Success {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	var cstdout, cstderr string
+	var results int
+	code, err := client.Runtime.RunCodeStreaming(ctx, testRuntimeID, RunCodeOptions{Code: "1"}, CodeHandlers{OnStdout: func(s string) { cstdout += s }, OnStderr: func(s string) { cstderr += s }, OnResult: func(r *ExecutionResult) { results++ }})
+	if err != nil || cstdout != "out" || cstderr != "err" || results != 1 || len(code.Results) != 1 {
+		t.Fatalf("code=%+v err=%v", code, err)
+	}
+	h, err := client.Runtime.StartCommand(ctx, testRuntimeID, StartCommandOptions{RunCommandOptions: RunCommandOptions{Command: "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.result == nil {
+		t.Fatal("expected cached finished result because mock returns command result")
+	}
+	if out, err := h.Wait(ctx, CommandHandlers{}); err != nil || out.Stdout != "done" {
+		t.Fatalf("cached wait=%+v err=%v", out, err)
+	}
+	info, err := h.Refresh(ctx)
+	if err != nil || info.Status != "exited" || info.ExitCode == nil {
+		t.Fatalf("finished info=%+v err=%v", info, err)
+	}
+	if _, err := h.Kill(ctx, "KILL"); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise foreground stream teardown and command service methods.
+	st, err := client.Runtime.StreamCommand(ctx, testRuntimeID, RunCommandOptions{Command: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, err := st.Recv()
+		if err != nil {
+			break
+		}
+	}
+	st.Close()
+	if got, err := client.Runtime.Commands.List(ctx, testRuntimeID); err != nil || len(got) != 1 {
+		t.Fatalf("commands=%+v err=%v", got, err)
+	}
+	if _, err := client.Runtime.Commands.Get(ctx, testRuntimeID, 42); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Runtime.Commands.Kill(ctx, testRuntimeID, 42, "TERM"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRuntimeInvalidInputsAndParseFork(t *testing.T) {
+	ctx := context.Background()
+	client, closeServer := testClient(t, func(w http.ResponseWriter, r *http.Request) { writeJSON(t, w, 200, map[string]any{}) })
+	defer closeServer()
+	bad := "not-a-runtime"
+	calls := []func() error{
+		func() error { _, e := client.Runtime.Get(ctx, bad); return e },
+		func() error { _, e := client.Runtime.Kill(ctx, bad); return e },
+		func() error { _, e := client.Runtime.Connect(ctx, bad); return e },
+		func() error { _, e := client.Runtime.SetTimeout(ctx, bad, 1); return e },
+		func() error { _, e := client.Runtime.Metrics(ctx, bad); return e },
+		func() error { return client.Runtime.Pause(ctx, bad) },
+		func() error { return client.Runtime.Resume(ctx, bad) },
+		func() error { _, e := client.Runtime.Fork(ctx, bad, ForkRuntimeOptions{}); return e },
+		func() error { _, e := client.Runtime.EnableSSH(ctx, bad, false); return e },
+		func() error { return client.Runtime.DisableSSH(ctx, bad) },
+		func() error { _, e := client.Runtime.SSHStatus(ctx, bad); return e },
+		func() error { _, e := client.Runtime.Commands.Get(ctx, testRuntimeID, 0); return e },
+	}
+	for i, call := range calls {
+		if err := call(); !IsKind(err, ErrorKindInvalidArgument) {
+			t.Errorf("case %d err=%v", i, err)
+		}
+	}
+	if _, err := client.Runtime.Fork(ctx, testRuntimeID, ForkRuntimeOptions{Count: 101}); !IsKind(err, ErrorKindInvalidArgument) {
+		t.Fatal(err)
+	}
+	fork, err := parseForkResponse([]byte(`{"children":[{"runtime":{"runtime_id":"` + testRuntimeID + `","status":"running"}},{"error":"no","code":"x"},"bad"],"snapshot_id":"s","snapshot_persisted":true,"parent_runtime_id":"p"}`))
+	if err != nil || fork.Succeeded() != 1 || fork.Failed() != 2 || !fork.SnapshotPersisted {
+		t.Fatalf("fork=%+v err=%v", fork, err)
+	}
+	if _, err := parseForkResponse([]byte(`bad`)); err == nil {
+		t.Fatal("bad fork accepted")
+	}
+	if ctxErr(context.Canceled, time.Second) == nil || ctxErr(context.DeadlineExceeded, time.Second) == nil || ctxErr(nil, time.Second) != nil {
+		t.Fatal("ctxErr behavior")
+	}
+	if d := retryDelay(errorFromResponse(429, nil, http.Header{"Retry-After": {"70"}}), 1); d != 60*time.Second {
+		t.Fatalf("retry delay=%v", d)
+	}
+}

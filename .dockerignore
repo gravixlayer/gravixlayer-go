@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.*
+*.local
+cover.out
+coverage.out
+*.coverprofile
+.DS_Store

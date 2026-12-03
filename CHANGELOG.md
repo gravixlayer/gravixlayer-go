@@ -1,0 +1,73 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-02
+
+### Fixed
+
+- Runtime metrics decoding now uses float64 for all numeric fields. Live
+  production validation showed the platform reports fractional memory values
+  (for example `1991.87109375`), which integer-typed fields could not decode.
+- Collection-root requests no longer append a trailing slash to the URL.
+  API routes are registered on exact collection paths and a trailing slash
+  produces a 404, which previously broke network-policy creation and any
+  other operation addressing a bare collection endpoint.
+
+### Added
+
+- Initial production-grade Go SDK for Gravix Layer.
+- Context-first client construction with environment configuration, API-key authentication, custom base URLs, headers, timeouts, retry limits, and HTTP transport injection.
+- High-throughput HTTP/2-capable transport with connection reuse, retry semantics aligned with the existing SDKs, `Retry-After` handling, exponential backoff with jitter, and bounded error-body processing.
+- Typed error taxonomy covering API, authentication, rate-limit, server, bad-request, connection, timeout, abort, and invalid-argument failures.
+- Runtime lifecycle, connect, timeout, metrics, pause/resume, fork, SSH, command execution, streaming commands, background command handles, code execution, streaming code execution, and persistent code contexts.
+- Filesystem read/write/upload/download, batch writes, metadata, directories, permissions, move/copy/chown, watch streams, find, and replace.
+- PTY creation, input, resize, signals, termination, and output streams.
+- Guest Git clone, status, branch, checkout, fetch, pull, push, add, and commit operations.
+- Published runtime services with token-authenticated service handles.
+- Browser open/control/navigation/actions/snapshots/screenshots/evaluation/downloads/PDF/live view/events/contexts/storage/emulation/interception/authentication/extensions/CDP/approvals/recording/profile/replay/fork operations.
+- Display and desktop automation, accessibility snapshots/actions, clipboard, windows, applications, view control, and recordings.
+- Template build, build status/event streaming, list/get/snapshot/delete, and polling helpers.
+- Snapshot create/list/get/activate/deactivate/delete/fork operations.
+- Agent source archiving/building, deployment, endpoint discovery/caching, invocation, streaming, template listing, and destruction.
+- Secret provider, secret, and runtime attachment management.
+- Network policy/rule management and runtime attachment with transactional rule-create rollback behavior.
+- Managed and external bucket registration plus runtime mount validation/attach/list/detach.
+- Comprehensive `httptest` coverage for wire paths, request bodies, retries, error mapping, validation, streaming termination behavior, multipart uploads, concurrency behavior, command handles, and control-plane resources.
+- Fluent template builder with validated image/Dockerfile exclusivity, resource minimums, readiness checks, build steps, in-memory and host file copies, recursive directory copies, Git clones, tags, and exact wire serialization.
+- Agent project inference for framework, interpreter version, ports, serving target, project environment files, deterministic source archiving, and serving entrypoints.
+- Typed desktop component status, component lifecycle results, and journal pages.
+- Runnable examples for runtime operations, templates, snapshots, agents, browser/desktop automation, security, and storage.
+- Reproducible Docker verification image and Docker ignore rules for credential-safe container builds.
+
+### Fixed
+
+- Command execution converts SDK timeout seconds to the command endpoint's milliseconds; code execution retains seconds.
+- Streaming command and code requests use a 30-second response margin beyond guest deadlines and do not impose the unary total deadline on established streams.
+- Established streams use a read-idleness watchdog so long-running active streams can continue while dead connections are cancelled.
+- Background command responses accept numeric or string process IDs and reject malformed finished responses without exit state.
+- Detached background command stream failures surface as transport errors rather than being misreported as process output.
+- Batch file writes propagate transport/timeout/cancellation failures as batch failures while retaining per-file API failures in ordered results.
+- Git operation wire paths and field names match the existing SDK contract.
+- Template builds now inherit client cloud/region placement, expose SSE sequence IDs, and report failed builds as errors; snapshot capture/list timing and project filtering match the reference wire contract.
+- Desktop component and journal operations now use the API's `name`, `op`, `max`, `priority`, and `cursor` fields.
+- Published-service handles confine service tokens to the service origin and provide first-class verb and JSON helpers.
+- PTY sessions have stateful buffered handles with exit waiting and detach semantics.
+- Agent framework normalization rejects protocol names as frameworks, and empty agent sources are rejected before upload.
+- Browser, file-range, command-signal, runtime-timeout, and code-timeout validation now reject malformed input before network I/O.
+- Browser direct download, event, context, and raw operations validate runtime/browser/resource identifiers before network I/O.
+- Runtime connection now performs the connect operation and returns fresh runtime state, matching the established client contract.
+- Secret provider and network policy resource identifiers are validated consistently before network I/O; network policy paging and rule updates validate bounds and protocols.
+- Runtime network-policy listing now hides the system-default policy client-side unless explicitly requested, matching the established SDK behavior.
+- Published-service calls use the reference 60-second default deadline and refuse to follow cross-origin redirects that could disclose private service tokens.
+- Browser storage export now unwraps the storage-state envelope, storage import/export wire bodies retain explicit empty context IDs, intercept clearing omits absent optional fields, and download deletion returns the API result.
+- Agent source archives now use the complete reference exclusion set for secret dotenv files, caches, build outputs, bytecode, and metadata while preserving actual permission bits and refusing symlinks.
+- SSE decoding now handles BOM only at stream start, CRLF/LF/CR line endings, comments, multi-line data, malformed retry fields, and final unterminated events without dropping data.
+- Retry-After millisecond precedence now matches the reference clients; Retry-After values are clamped without floating-point overflow, backoff exponents are bounded, and jitter uses the lock-free `math/rand/v2` runtime source.
+- SSH enable responses preserve an explicit server-provided disabled state instead of treating it as a missing field.
+- PTY output retention is strictly bounded even when one output frame is larger than the retention budget.
+- Browser PDF generation uses typed options/results with explicit boolean presence and exact reference wire defaults; browser raw-path escape hatches reject directory traversal.
+- Command timeout and process-ID decoding reject values that cannot be represented safely on the host architecture.
+- Removed panic-based template-builder construction; production construction is error-returning through `NewTemplateBuilder`.
+- The verification image pins its patched Go base image by digest, and repository development uses the patched Go toolchain while retaining the documented Go 1.25 minimum language requirement.
+- Release lifecycle automation: `scripts/verify.sh` as the single source of truth for all verification gates, `scripts/release.sh` enforcing preconditions and tagging, CI and tag-driven release workflows with pinned actions, automatic GitHub release notes extracted from the changelog, Go module proxy indexing, cross-compilation checks, and a documented release process in `RELEASE.md`.
