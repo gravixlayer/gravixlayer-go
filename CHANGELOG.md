@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-03
+
 ### Performance
 
 - Mutation stream pacing: POST/PUT/PATCH/DELETE request fires are spaced at a
