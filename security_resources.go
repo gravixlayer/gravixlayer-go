@@ -163,6 +163,102 @@ func (s *SecretProvidersService) Get(ctx context.Context, providerID string, opt
 	return unwrapProvider(response)
 }
 
+// ListByType lists the account's providers of one type — "oauth2", "oidc",
+// or "api_key" — using the same paginated envelope as List.
+func (s *SecretProvidersService) ListByType(ctx context.Context, providerType string, limit, offset int, options ...CallOption) (*SecretProviderList, error) {
+	if err := validateNonEmpty(providerType, "provider_type"); err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
+	}
+	path := "providers/by-type/" + url.PathEscape(providerType)
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out SecretProviderList
+	err := s.client.do(ctx, http.MethodGet, identityServiceName, path, nil, &out, options...)
+	if out.Total == 0 {
+		out.Total = len(out.Providers)
+	}
+	return &out, err
+}
+
+// IdentityAPIKey is one API-key credential stored in a provider, in redacted
+// form — the key material itself is never returned by the list endpoint.
+type IdentityAPIKey struct {
+	ID            string         `json:"id"`
+	ProviderID    string         `json:"provider_id"`
+	AccountID     string         `json:"account_id"`
+	Accessor      string         `json:"accessor"`
+	DisplayHint   string         `json:"display_hint"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Scopes        []string       `json:"scopes"`
+	Metadata      map[string]any `json:"metadata"`
+	ExpiresAt     string         `json:"expires_at"`
+	MaxUses       int            `json:"max_uses"`
+	UseCount      int            `json:"use_count"`
+	LastUsedAt    string         `json:"last_used_at"`
+	LastUsedIP    string         `json:"last_used_ip"`
+	IsActive      bool           `json:"is_active"`
+	RevokedAt     string         `json:"revoked_at"`
+	RevokedReason string         `json:"revoked_reason"`
+	CreatedAt     string         `json:"created_at"`
+	UpdatedAt     string         `json:"updated_at"`
+}
+
+// IdentityAPIKeyList is one page of redacted API-key credentials.
+type IdentityAPIKeyList struct {
+	APIKeys []IdentityAPIKey `json:"api_keys"`
+	Total   int              `json:"total"`
+	Limit   int              `json:"limit"`
+	Offset  int              `json:"offset"`
+}
+
+// ListAPIKeysOptions filters the API-key listing. Exactly one of ProviderID
+// or ProjectID is required — the API rejects an unscoped call, and ProviderID
+// wins when both are set.
+type ListAPIKeysOptions struct {
+	ProviderID     string
+	ProjectID      string
+	IncludeRevoked bool
+	Limit          int
+	Offset         int
+}
+
+// ListAPIKeys lists the redacted API-key credentials stored in a provider or
+// project. Key material is never included — the listing carries metadata,
+// usage counters, and revocation state.
+func (s *SecretProvidersService) ListAPIKeys(ctx context.Context, options ListAPIKeysOptions, callOptions ...CallOption) (*IdentityAPIKeyList, error) {
+	if options.ProviderID == "" && options.ProjectID == "" {
+		return nil, invalidf("provider_id or project_id is required")
+	}
+	q := url.Values{}
+	if options.ProviderID != "" {
+		q.Set("provider_id", options.ProviderID)
+	}
+	if options.ProjectID != "" {
+		q.Set("project_id", options.ProjectID)
+	}
+	if options.IncludeRevoked {
+		q.Set("include_revoked", "true")
+	}
+	if options.Limit > 0 {
+		q.Set("limit", strconv.Itoa(options.Limit))
+	}
+	if options.Offset > 0 {
+		q.Set("offset", strconv.Itoa(options.Offset))
+	}
+	var out IdentityAPIKeyList
+	err := s.client.do(ctx, http.MethodGet, identityServiceName, "api-keys?"+q.Encode(), nil, &out, callOptions...)
+	return &out, err
+}
+
 type UpdateProviderOptions struct {
 	ProjectID    string
 	Name         string

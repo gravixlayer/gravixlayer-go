@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `CreateRuntimeOptions` accepts `Wait` and `MCP`. With `Wait` false the API acknowledges creation immediately and the runtime boots asynchronously — the response reports status `creating` until provisioning finishes. `MCP` passes an MCP attach spec through at boot.
+- `RuntimeInfo` carries `OS`, `Arch`, and `ErrorMessage`; the last holds the failure detail when a runtime enters the `error` state.
+- `RuntimeService.MetricsLive` reads a single point-in-time system snapshot straight from the guest: load averages, file-descriptor usage, process count, kernel version, per-packet network counters, and disk operation counts alongside the core usage gauges.
+- `RuntimeMetrics` additionally decodes load averages, uptime, process count, and I/O-wait percentage when the API reports them.
+- `AgentsService.GetQuota` reads the account's tier limits and live consumption across vCPU, memory, disk, and the API rate limits.
+- `TemplatesService.RetryBuild` starts a fresh build from the same definition as a previous one, returning the new build's id.
+- `SecretProvidersService.ListByType` lists the account's providers of one type (`oauth2`, `oidc`, or `api_key`).
+- `SecretProvidersService.ListAPIKeys` lists a provider's or project's redacted API-key credentials — metadata, usage counters, and revocation state; key material is never returned.
+
+- `AgentsService.GetBillingSummary` reads the account's usage and cost rollup for one billing period — cpu/ram/storage hours and costs, runtime counts, and per-cloud/per-region breakdowns.
+- `AgentsService.GetBillingHistory` reads pages of metered runtime sessions.
+- `AgentsService.GetUsageChart` reads time-bucketed usage series for the `runtimes`, `cpu-hours`, `ram-hours`, `storage`, and `costs` kinds.
+
 ## [0.1.0] - 2026-12-02
 
 ### Fixed

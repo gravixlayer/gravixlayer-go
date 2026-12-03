@@ -120,6 +120,19 @@ func (s *TemplatesService) GetBuildStatus(ctx context.Context, buildID string, o
 	return &out, err
 }
 
+// RetryBuild re-runs a failed or cancelled build from its original spec. The
+// retry starts a NEW build — the response carries the new build's id — which
+// then progresses through the same phases as a fresh build, so GetBuildStatus
+// and StreamBuildEvents track it exactly like the original.
+func (s *TemplatesService) RetryBuild(ctx context.Context, buildID string, options ...CallOption) (*TemplateBuildResponse, error) {
+	if err := validateNonEmpty(buildID, "build_id"); err != nil {
+		return nil, err
+	}
+	var out TemplateBuildResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "template/builds/"+url.PathEscape(buildID)+"/retry", nil, &out, options...)
+	return &out, err
+}
+
 type TemplateBuildEventStream struct {
 	body    io.Closer
 	decoder *SSEDecoder

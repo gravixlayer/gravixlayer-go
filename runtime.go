@@ -70,6 +70,18 @@ type CreateRuntimeOptions struct {
 	NetworkPolicyIDs []string          `json:"network_policy_ids,omitempty"`
 	Mounts           []MountInput      `json:"mounts,omitempty"`
 	Snapshot         string            `json:"snapshot,omitempty"`
+	// MCP is the explicit MCP attach spec — an object of the shape
+	// `{"servers": [{"server": "<key|uuid>", "allow": [...], "deny": [...],
+	// "credential_id": ..., "enabled": ...}], "settings": {...}}`. An explicit
+	// empty server list means "no MCP servers"; absent leaves the platform
+	// default chain in place.
+	MCP map[string]any `json:"mcp,omitempty"`
+	// Wait selects the creation contract. The default (nil or true) blocks
+	// until the runtime is running and returns its full record with 201.
+	// false opts into the async contract: the API returns 202 as soon as the
+	// durable creating row is committed, and the caller polls Get for the
+	// transition to running or a terminal status.
+	Wait *bool `json:"wait,omitempty"`
 }
 
 func (o *CreateRuntimeOptions) body(defaultCloud, defaultRegion string) (map[string]any, error) {
@@ -124,6 +136,12 @@ func (o *CreateRuntimeOptions) body(defaultCloud, defaultRegion string) (map[str
 			mounts[i] = b
 		}
 		body["mounts"] = mounts
+	}
+	if o.MCP != nil {
+		body["mcp"] = o.MCP
+	}
+	if o.Wait != nil {
+		body["wait"] = *o.Wait
 	}
 	return body, nil
 }
@@ -212,6 +230,18 @@ func (s *RuntimeService) Metrics(ctx context.Context, runtimeID string, options 
 	}
 	var out RuntimeMetrics
 	err := s.client.do(ctx, http.MethodGet, agentsService, "runtime/"+runtimeID+"/metrics", nil, &out, options...)
+	return &out, err
+}
+
+// MetricsLive reads point-in-time telemetry straight from the guest agent:
+// byte-accurate memory, disk, and network counters plus load average, file
+// descriptor usage, process count, uptime, and kernel version.
+func (s *RuntimeService) MetricsLive(ctx context.Context, runtimeID string, options ...CallOption) (*RuntimeLiveMetrics, error) {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return nil, err
+	}
+	var out RuntimeLiveMetrics
+	err := s.client.do(ctx, http.MethodGet, agentsService, "runtime/"+runtimeID+"/metrics/live", nil, &out, options...)
 	return &out, err
 }
 

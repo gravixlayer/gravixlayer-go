@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -127,6 +128,97 @@ func (s *AgentsService) endpointCache() map[string]string {
 		s.endpoints = make(map[string]string)
 	}
 	return s.endpoints
+}
+
+// GetQuota returns the account's resource limits and current usage: vCPU,
+// memory, and disk caps with live consumption, plus the per-minute rate
+// limits the control plane enforces on API requests and runtime lifecycle
+// operations.
+func (s *AgentsService) GetQuota(ctx context.Context, options ...CallOption) (*Quota, error) {
+	var out Quota
+	err := s.client.do(ctx, http.MethodGet, agentsService, "quota", nil, &out, options...)
+	return &out, err
+}
+
+// GetBillingSummary reads the account's usage and cost rollup for one
+// billing period — cpu/ram/storage hours and costs, runtime counts, and the
+// per-cloud and per-region breakdowns.
+func (s *AgentsService) GetBillingSummary(ctx context.Context, options BillingSummaryOptions, callOptions ...CallOption) (*BillingSummary, error) {
+	q := url.Values{}
+	if options.Month != "" {
+		q.Set("month", options.Month)
+	}
+	if options.ProjectID != "" {
+		q.Set("project_id", options.ProjectID)
+	}
+	path := "billing/summary"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var out BillingSummary
+	err := s.client.do(ctx, http.MethodGet, agentsService, path, nil, &out, callOptions...)
+	return &out, err
+}
+
+// GetBillingHistory reads one page of the account's metered runtime sessions.
+func (s *AgentsService) GetBillingHistory(ctx context.Context, options BillingHistoryOptions, callOptions ...CallOption) (*BillingHistory, error) {
+	q := url.Values{}
+	if options.Page > 0 {
+		q.Set("page", strconv.FormatInt(options.Page, 10))
+	}
+	if options.PageSize > 0 {
+		q.Set("page_size", strconv.FormatInt(options.PageSize, 10))
+	}
+	if options.StartTime != "" {
+		q.Set("start_time", options.StartTime)
+	}
+	if options.EndTime != "" {
+		q.Set("end_time", options.EndTime)
+	}
+	if options.RuntimeID != "" {
+		q.Set("runtime_id", options.RuntimeID)
+	}
+	if options.Status != "" {
+		q.Set("status", options.Status)
+	}
+	if options.ProjectID != "" {
+		q.Set("project_id", options.ProjectID)
+	}
+	path := "billing/history"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var out BillingHistory
+	err := s.client.do(ctx, http.MethodGet, agentsService, path, nil, &out, callOptions...)
+	return &out, err
+}
+
+// GetUsageChart reads a time-bucketed usage series. Kind is one of
+// `runtimes`, `cpu-hours`, `ram-hours`, `storage`, or `costs`.
+func (s *AgentsService) GetUsageChart(ctx context.Context, kind string, options UsageChartOptions, callOptions ...CallOption) (*UsageChart, error) {
+	if err := validateNonEmpty(kind, "kind"); err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	if options.Granularity != "" {
+		q.Set("granularity", options.Granularity)
+	}
+	if options.StartTime != "" {
+		q.Set("start_time", options.StartTime)
+	}
+	if options.EndTime != "" {
+		q.Set("end_time", options.EndTime)
+	}
+	if options.ProjectID != "" {
+		q.Set("project_id", options.ProjectID)
+	}
+	path := "usage/charts/" + url.PathEscape(kind)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var out UsageChart
+	err := s.client.do(ctx, http.MethodGet, agentsService, path, nil, &out, callOptions...)
+	return &out, err
 }
 
 func serializeAgentBuildConfig(c AgentBuildConfig) (map[string]any, error) {
