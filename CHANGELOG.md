@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Performance
+
+- Mutation stream pacing: POST/PUT/PATCH/DELETE request fires are spaced at a
+  2ms per-client token bucket so a concurrent burst does not reach the server
+  as one simultaneous clump. Reads (GET/HEAD/OPTIONS) are exempt, the first
+  fire and any fire after the gap has elapsed never wait. Measured against
+  the production API over 10 interleaved randomized rounds at n=100 creates:
+  create p50 improved ~22ms median and p90 ~25ms in 8/10 rounds with wall
+  time even or slightly better. `GRAVIXLAYER_H2_STREAM_GAP_US` overrides the
+  gap in microseconds; 0 disables.
+- Redundant DNS racing: when the primary resolver server has not answered
+  within 25ms, a second server is queried concurrently and the first answer
+  wins. Sequential failover only helps when a resolver fails outright — a
+  merely-slow resolver is otherwise paid in full by every lookup. Measured:
+  identical distributions with healthy resolvers (zero common-case cost),
+  121ms to 26ms per lookup with a 120ms-delayed primary.
+  `GRAVIXLAYER_DNS_RACE_MS` overrides the delay; 0 disables.
 ## [0.1.2] - 2026-12-03
 
 ### Added

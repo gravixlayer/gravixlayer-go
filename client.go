@@ -165,6 +165,8 @@ type Client struct {
 	maxRetries     int
 	defaultHeaders http.Header
 	httpClient     *http.Client
+	paceGapNs      int64
+	paceNextFree   int64
 
 	Runtime         *RuntimeService
 	Templates       *TemplatesService
@@ -178,12 +180,13 @@ type Client struct {
 // NewClient constructs a production-ready client. The returned client uses a
 // shared HTTP/2-capable connection pool tuned for high fan-out and low latency.
 func NewClient(options ...ClientOption) (*Client, error) {
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           racingDialContext(dialer),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   64,
@@ -203,6 +206,12 @@ func NewClient(options ...ClientOption) (*Client, error) {
 	if base.Scheme == "https" {
 		primeTLS(base.Hostname())
 	}
+	paceGapNs := int64(2000) * 1000 // default 2ms, in nanoseconds
+	if raw := strings.TrimSpace(os.Getenv("GRAVIXLAYER_H2_STREAM_GAP_US")); raw != "" {
+		if us, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			paceGapNs = max(us, 0) * 1000
+		}
+	}
 	c := &Client{
 		apiKey:         strings.TrimSpace(os.Getenv("GRAVIXLAYER_API_KEY")),
 		baseURL:        base,
@@ -212,6 +221,7 @@ func NewClient(options ...ClientOption) (*Client, error) {
 		maxRetries:     defaultRetries,
 		defaultHeaders: make(http.Header),
 		httpClient:     &http.Client{Transport: transport},
+		paceGapNs:      paceGapNs,
 	}
 	for _, option := range options {
 		if option == nil {
@@ -337,6 +347,39 @@ func (c *Client) endpoint(service, path string) (string, error) {
 		base.RawQuery = path[i+1:]
 	}
 	return base.String(), nil
+}
+
+// pacesByMethod reports whether the method carries mutation semantics. Reads
+// (GET/HEAD/OPTIONS) never pace: they cost the server little and dominate
+// high-rate small-request traffic.
+func pacesByMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
+}
+
+// paceFire spaces mutation fires at least gapNs apart on this client's
+// transport. Go multiplexes concurrent streams onto shared HTTP/2 connections,
+// so one token bucket per client is effectively per-connection pacing. A fire
+// arriving after the gap has already elapsed never waits.
+func paceFire(nextFree *int64, gapNs int64) {
+	for {
+		now := time.Now().UnixNano()
+		next := atomic.LoadInt64(nextFree)
+		fireAt := now
+		if next > now {
+			fireAt = next
+		}
+		if !atomic.CompareAndSwapInt64(nextFree, next, fireAt+gapNs) {
+			continue
+		}
+		if wait := fireAt - now; wait > int64(500*time.Microsecond) {
+			time.Sleep(time.Duration(wait))
+		}
+		return
+	}
 }
 
 func (c *Client) do(ctx context.Context, method, service, path string, body any, out any, options ...CallOption) error {
@@ -479,6 +522,13 @@ func (c *Client) roundTrip(ctx context.Context, method, service, path string, bo
 		if c.shouldAuthenticate(endpoint) {
 			req.Header.Set("X-API-Key", c.apiKey)
 			req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+		// Stream pacing: mutation fires are spaced by the gap so a burst does
+		// not reach the server as one simultaneous clump. Reads are exempt —
+		// they dominate high-rate small-request traffic — and the first fire
+		// is exempt by construction since the bucket starts empty.
+		if c.paceGapNs > 0 && pacesByMethod(method) {
+			paceFire(&c.paceNextFree, c.paceGapNs)
 		}
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
