@@ -2,6 +2,7 @@ package gravixlayer
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -490,5 +491,29 @@ func TestUsageChartValidatesKind(t *testing.T) {
 	defer closeServer()
 	if _, err := client.Agents.GetUsageChart(context.Background(), "", UsageChartOptions{}); !IsKind(err, ErrorKindInvalidArgument) {
 		t.Fatalf("expected invalid argument, got %v", err)
+	}
+}
+
+func TestParityWalletPausedAndEgressDrops(t *testing.T) {
+	var info RuntimeInfo
+	if err := json.Unmarshal([]byte(`{"runtime_id":"r","status":"paused","wallet_paused":true}`), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.WalletPaused {
+		t.Fatal("wallet_paused not decoded")
+	}
+	var absent RuntimeInfo
+	if err := json.Unmarshal([]byte(`{"runtime_id":"r","status":"running"}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	if absent.WalletPaused {
+		t.Fatal("wallet_paused should default false")
+	}
+	var m RuntimeLiveMetrics
+	if err := json.Unmarshal([]byte(`{"network_egress_drops":42,"kernel_version":"7.3.5"}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.NetworkEgressDrops != 42 {
+		t.Fatalf("network_egress_drops = %d, want 42", m.NetworkEgressDrops)
 	}
 }

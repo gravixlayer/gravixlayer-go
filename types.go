@@ -30,6 +30,9 @@ type RuntimeInfo struct {
 	// ErrorMessage carries the failure detail when the runtime reaches a
 	// terminal error state, such as a failed boot or a failed restore.
 	ErrorMessage string `json:"error_message,omitempty"`
+	// WalletPaused reports whether the runtime was paused by wallet
+	// enforcement rather than by an explicit lifecycle call.
+	WalletPaused bool `json:"wallet_paused,omitempty"`
 }
 
 // UnmarshalJSON accepts both the current public field names and legacy API
@@ -132,6 +135,7 @@ type RuntimeLiveMetrics struct {
 	LoadAvg15m          float64 `json:"load_avg_15m"`
 	IOWaitPercent       float64 `json:"iowait_percent"`
 	KernelVersion       string  `json:"kernel_version,omitempty"`
+	NetworkEgressDrops  int64   `json:"network_egress_drops"`
 }
 
 // Quota describes the account's resource limits and current usage as returned

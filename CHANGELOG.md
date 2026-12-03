@@ -6,6 +6,7 @@
 
 - `CreateRuntimeOptions` accepts `Wait` and `MCP`. With `Wait` false the API acknowledges creation immediately and the runtime boots asynchronously — the response reports status `creating` until provisioning finishes. `MCP` passes an MCP attach spec through at boot.
 - `RuntimeInfo` carries `OS`, `Arch`, and `ErrorMessage`; the last holds the failure detail when a runtime enters the `error` state.
+- `RuntimeInfo` carries `WalletPaused`, true when the runtime was paused by wallet enforcement rather than by an explicit lifecycle call. `RuntimeLiveMetrics` carries `NetworkEgressDrops`, the count of packets dropped on egress by the guest network stack.
 - `RuntimeService.MetricsLive` reads a single point-in-time system snapshot straight from the guest: load averages, file-descriptor usage, process count, kernel version, per-packet network counters, and disk operation counts alongside the core usage gauges.
 - `RuntimeMetrics` additionally decodes load averages, uptime, process count, and I/O-wait percentage when the API reports them.
 - `AgentsService.GetQuota` reads the account's tier limits and live consumption across vCPU, memory, disk, and the API rate limits.
