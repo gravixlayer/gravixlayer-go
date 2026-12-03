@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Runnable examples now mirror the TypeScript and Python series: twenty numbered runtime programs under `examples/runtimes/` covering creation, environment and metadata, shell commands, the code execution plane for Python and JavaScript, file operations, both metrics planes, timeouts, listing, the full lifecycle including async creation and fork, git operations, streaming output, background commands, interactive terminals, code contexts, SSH management, reconnection, error handling, and in-guest web services — plus dedicated `browser` and `desktop` examples for the browser and display planes. The consolidated `runtime` and `browser-desktop` tours are superseded by the series and removed.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
