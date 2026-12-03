@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-03
+
 ### Added
 - Example 20-web-service now publishes the service port and probes it over the public service URL through the token-bound `Services.Connect` handle; new example 21-files-advanced covers batch writes, binary upload/download, server-side copy/move, permissions, and find/replace.
 - Example corrections from live verification: the PTY example uses the default shell (the server validates the shell path), the browser and desktop examples use the size-tiered template names (`browser-small`, `desktop-small`), browser element targeting uses the `css` vocabulary, and the desktop example enables the display pipeline before input — the server rejects display input before enablement.
