@@ -33,6 +33,15 @@ type RuntimeInfo struct {
 	// WalletPaused reports whether the runtime was paused by wallet
 	// enforcement rather than by an explicit lifecycle call.
 	WalletPaused bool `json:"wallet_paused,omitempty"`
+	// AutoPause reports whether the idle auto-pause sweep may convict this
+	// runtime.
+	AutoPause bool `json:"auto_pause,omitempty"`
+	// IdlePauseSeconds is the continuous verified-quiet idle window after
+	// which the sweep pauses the runtime.
+	IdlePauseSeconds int `json:"idle_pause_seconds,omitempty"`
+	// IdlePaused reports whether the runtime was paused by the idle sweep
+	// rather than by an explicit lifecycle call.
+	IdlePaused bool `json:"idle_paused,omitempty"`
 }
 
 // UnmarshalJSON accepts both the current public field names and legacy API
@@ -83,6 +92,14 @@ type RuntimeTimeoutResponse struct {
 	Message   string `json:"message"`
 	Timeout   int    `json:"timeout,omitempty"`
 	TimeoutAt string `json:"timeout_at,omitempty"`
+}
+
+// RuntimeIdleResponse is the result of updating a runtime's idle auto-pause
+// configuration.
+type RuntimeIdleResponse struct {
+	Message          string `json:"message"`
+	AutoPause        bool   `json:"auto_pause,omitempty"`
+	IdlePauseSeconds int    `json:"idle_pause_seconds,omitempty"`
 }
 
 // RuntimeMetrics carries point-in-time resource measurements. All numeric

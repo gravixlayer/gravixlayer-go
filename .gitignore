@@ -14,3 +14,5 @@ cover.out
 
 # OS/editor noise
 .DS_Store
+
+create-benchmark/

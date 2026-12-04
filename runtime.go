@@ -58,6 +58,13 @@ func newRuntimeService(c *Client) *RuntimeService {
 	return r
 }
 
+// IdleConfig carries one idle auto-pause update. Nil fields are left
+// unchanged server-side.
+type IdleConfig struct {
+	AutoPause        *bool
+	IdlePauseSeconds *int
+}
+
 type CreateRuntimeOptions struct {
 	Cloud            string            `json:"cloud,omitempty"`
 	Region           string            `json:"region,omitempty"`
@@ -82,6 +89,15 @@ type CreateRuntimeOptions struct {
 	// durable creating row is committed, and the caller polls Get for the
 	// transition to running or a terminal status.
 	Wait *bool `json:"wait,omitempty"`
+	// AutoPause selects whether the idle auto-pause sweep may convict this
+	// runtime. Nil applies the platform posture (on).
+	AutoPause *bool `json:"auto_pause,omitempty"`
+	// IdlePauseSeconds is the continuous verified-quiet idle window before
+	// the sweep pauses the runtime — bounded 300–43200 server-side,
+	// defaulting to 1800. This is not the sandbox lifetime
+	// (TimeoutSeconds); it is how long the machine may sit idle before it
+	// suspends.
+	IdlePauseSeconds *int `json:"idle_pause_seconds,omitempty"`
 }
 
 func (o *CreateRuntimeOptions) body(defaultCloud, defaultRegion string) (map[string]any, error) {
@@ -139,6 +155,12 @@ func (o *CreateRuntimeOptions) body(defaultCloud, defaultRegion string) (map[str
 	}
 	if o.MCP != nil {
 		body["mcp"] = o.MCP
+	}
+	if o.AutoPause != nil {
+		body["auto_pause"] = *o.AutoPause
+	}
+	if o.IdlePauseSeconds != nil {
+		body["idle_pause_seconds"] = *o.IdlePauseSeconds
 	}
 	if o.Wait != nil {
 		body["wait"] = *o.Wait
@@ -224,6 +246,29 @@ func (s *RuntimeService) SetTimeout(ctx context.Context, runtimeID string, timeo
 	return &out, err
 }
 
+// SetIdleConfig updates a running runtime's idle auto-pause configuration.
+// At least one field must be non-nil — an empty update fails client-side
+// rather than round-tripping a guaranteed 400. A nil field keeps its
+// current value; the new posture takes effect on the next sweep cycle.
+func (s *RuntimeService) SetIdleConfig(ctx context.Context, runtimeID string, config IdleConfig, options ...CallOption) (*RuntimeIdleResponse, error) {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return nil, err
+	}
+	if config.AutoPause == nil && config.IdlePauseSeconds == nil {
+		return nil, invalidf("at least one of AutoPause or IdlePauseSeconds is required")
+	}
+	body := map[string]any{}
+	if config.AutoPause != nil {
+		body["auto_pause"] = *config.AutoPause
+	}
+	if config.IdlePauseSeconds != nil {
+		body["idle_pause_seconds"] = *config.IdlePauseSeconds
+	}
+	var out RuntimeIdleResponse
+	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/idle", jsonBody{body}, &out, options...)
+	return &out, err
+}
+
 func (s *RuntimeService) Metrics(ctx context.Context, runtimeID string, options ...CallOption) (*RuntimeMetrics, error) {
 	if err := validateRuntimeID(runtimeID); err != nil {
 		return nil, err
@@ -266,6 +311,12 @@ type ForkRuntimeOptions struct {
 	Name            string
 	EnvVars         map[string]string
 	Metadata        map[string]any
+	// AutoPause overrides the inherited idle auto-pause posture for the
+	// children; nil inherits the parent runtime's setting.
+	AutoPause *bool
+	// IdlePauseSeconds overrides the inherited idle window for the children
+	// (300–43200 server-side); nil inherits the parent's window.
+	IdlePauseSeconds *int
 }
 
 type ForkError struct {
@@ -356,6 +407,12 @@ func (s *RuntimeService) Fork(ctx context.Context, runtimeID string, options For
 	}
 	if options.Metadata != nil {
 		body["metadata"] = options.Metadata
+	}
+	if options.AutoPause != nil {
+		body["auto_pause"] = *options.AutoPause
+	}
+	if options.IdlePauseSeconds != nil {
+		body["idle_pause_seconds"] = *options.IdlePauseSeconds
 	}
 	callOptions = append([]CallOption{WithRequestTimeout(10 * time.Minute)}, callOptions...)
 	data, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/fork", jsonBody{body}, callOptions...)

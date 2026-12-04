@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.4] - 2026-12-04
+
+### Added
+- Idle auto-pause lifecycle surface: `CreateRuntimeOptions` accepts `AutoPause` / `IdlePauseSeconds`, `RuntimeInfo` reads back `AutoPause` / `IdlePauseSeconds` / `IdlePaused`, and `RuntimeService.SetIdleConfig(ctx, id, IdleConfig{...})` updates a live runtime — nil fields keep current values, an all-nil config fails client-side; `ForkRuntimeOptions` accepts `AutoPause` / `IdlePauseSeconds` overrides — nil inherits the parent's posture.
 
 ## [0.1.3] - 2026-12-03
 

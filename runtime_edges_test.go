@@ -201,3 +201,132 @@ func TestRuntimeInvalidInputsAndParseFork(t *testing.T) {
 		t.Fatalf("retry delay=%v", d)
 	}
 }
+
+func TestRuntimeIdleSurface(t *testing.T) {
+	ctx := context.Background()
+
+	// Create carries the idle config into the request body verbatim.
+	o := CreateRuntimeOptions{
+		Cloud: "c", Region: "r", Template: "tpl",
+		AutoPause: Ptr(false), IdlePauseSeconds: Ptr(900),
+	}
+	body, err := o.body("c", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["auto_pause"] != false || body["idle_pause_seconds"] != 900 {
+		t.Fatalf("create body=%v", body)
+	}
+	// Absent config stays absent — the server default rules, never a client-side fiction.
+	bare, err := (&CreateRuntimeOptions{Template: "tpl"}).body("c", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := bare["auto_pause"]; ok {
+		t.Fatalf("auto_pause serialized without caller intent: %v", bare)
+	}
+	if _, ok := bare["idle_pause_seconds"]; ok {
+		t.Fatalf("idle_pause_seconds serialized without caller intent: %v", bare)
+	}
+
+	// Fork carries overrides only when the caller sets them.
+	var forkBody map[string]any
+	client, closeServer := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		forkBody = decodeBody(t, r)
+		writeJSON(t, w, 200, map[string]any{"children": []any{}})
+	})
+	defer closeServer()
+	if _, err := client.Runtime.Fork(ctx, testRuntimeID, ForkRuntimeOptions{Count: 1, AutoPause: Ptr(true), IdlePauseSeconds: Ptr(1800)}); err != nil {
+		t.Fatal(err)
+	}
+	if forkBody["auto_pause"] != true || forkBody["idle_pause_seconds"] != float64(1800) {
+		t.Fatalf("fork body=%v", forkBody)
+	}
+	if _, err := client.Runtime.Fork(ctx, testRuntimeID, ForkRuntimeOptions{Count: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := forkBody["auto_pause"]; ok {
+		t.Fatalf("fork override serialized without caller intent: %v", forkBody)
+	}
+
+	// SetIdleConfig posts to the idle route, carries exactly the fields given,
+	// and decodes the response posture.
+	var idlePath, idleMethod string
+	var idleBody map[string]any
+	client2, close2 := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		idlePath = r.URL.Path
+		idleMethod = r.Method
+		idleBody = decodeBody(t, r)
+		writeJSON(t, w, 200, map[string]any{
+			"message":    "Idle configuration updated successfully",
+			"auto_pause": false, "idle_pause_seconds": 300,
+		})
+	})
+	defer close2()
+	resp, err := client2.Runtime.SetIdleConfig(ctx, testRuntimeID, IdleConfig{AutoPause: Ptr(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idleMethod != http.MethodPost || !strings.HasSuffix(idlePath, "/runtime/"+testRuntimeID+"/idle") {
+		t.Fatalf("idle update hit %s %s", idleMethod, idlePath)
+	}
+	if idleBody["auto_pause"] != false {
+		t.Fatalf("idle body=%v", idleBody)
+	}
+	if _, ok := idleBody["idle_pause_seconds"]; ok {
+		t.Fatalf("absent field serialized: %v", idleBody)
+	}
+	if resp.AutoPause != false || resp.IdlePauseSeconds != 300 || resp.Message == "" {
+		t.Fatalf("resp=%+v", resp)
+	}
+
+	// Window-only updates carry the window alone.
+	if _, err := client2.Runtime.SetIdleConfig(ctx, testRuntimeID, IdleConfig{IdlePauseSeconds: Ptr(43200)}); err != nil {
+		t.Fatal(err)
+	}
+	if idleBody["idle_pause_seconds"] != float64(43200) {
+		t.Fatalf("window body=%v", idleBody)
+	}
+	if _, ok := idleBody["auto_pause"]; ok {
+		t.Fatalf("absent auto_pause serialized: %v", idleBody)
+	}
+
+	// An all-nil config fails client-side before any wire traffic.
+	if _, err := client2.Runtime.SetIdleConfig(ctx, testRuntimeID, IdleConfig{}); err == nil {
+		t.Fatal("all-nil idle config accepted")
+	}
+	// Bad runtime ids fail validation exactly like every other runtime method.
+	if _, err := client2.Runtime.SetIdleConfig(ctx, "not-a-uuid", IdleConfig{AutoPause: Ptr(true)}); err == nil {
+		t.Fatal("bad runtime id accepted")
+	}
+}
+
+func TestRuntimeInfoDecodesIdleFields(t *testing.T) {
+	ctx := context.Background()
+	client, closeServer := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, 200, map[string]any{
+			"runtime_id": testRuntimeID, "status": "paused",
+			"auto_pause": true, "idle_pause_seconds": 900, "idle_paused": true,
+		})
+	})
+	defer closeServer()
+	info, err := client.Runtime.Get(ctx, testRuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.AutoPause || info.IdlePauseSeconds != 900 || !info.IdlePaused {
+		t.Fatalf("info=%+v", info)
+	}
+	// Older payloads without the fields decode to zero values, never errors.
+	client2, close2 := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, 200, map[string]any{"runtime_id": testRuntimeID, "status": "running"})
+	})
+	defer close2()
+	bare, err := client2.Runtime.Get(ctx, testRuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bare.AutoPause || bare.IdlePauseSeconds != 0 || bare.IdlePaused {
+		t.Fatalf("bare info=%+v", bare)
+	}
+}
