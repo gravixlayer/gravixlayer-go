@@ -75,20 +75,20 @@ func TestCommandStreamDetectsPrematureEOF(t *testing.T) {
 	}
 }
 
-func TestLargeWriteFallsBackToMultipartUpload(t *testing.T) {
+func TestLargeWriteFallsBackToRawUpload(t *testing.T) {
 	var contentType string
-	var multipartSize int64
+	var bodySize int64
 	client, closeServer := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/files") {
+		if !strings.HasSuffix(r.URL.Path, "/upload") {
 			t.Errorf("large write path=%s", r.URL.Path)
 		}
 		contentType = r.Header.Get("Content-Type")
 		n, err := io.Copy(io.Discard, r.Body)
-		multipartSize = n
+		bodySize = n
 		if err != nil {
-			t.Errorf("read multipart: %v", err)
+			t.Errorf("read body: %v", err)
 		}
-		writeJSON(t, w, 200, map[string]any{"files": []any{map[string]any{"path": r.URL.Query().Get("path"), "name": "big", "type": "file", "size": writeJSONMaxBytes + 1}}})
+		writeJSON(t, w, 200, map[string]any{"message": "ok", "path": r.URL.Query().Get("path"), "size": writeJSONMaxBytes + 1})
 	})
 	defer closeServer()
 	large := strings.Repeat("x", writeJSONMaxBytes+1)
@@ -96,8 +96,9 @@ func TestLargeWriteFallsBackToMultipartUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(contentType, "multipart/form-data") || multipartSize <= int64(len(large)) {
-		t.Fatalf("contentType=%q multipartSize=%d", contentType, multipartSize)
+	// Raw streaming carries no multipart envelope: the body is exactly the payload.
+	if contentType != "application/octet-stream" || bodySize != int64(len(large)) {
+		t.Fatalf("contentType=%q bodySize=%d", contentType, bodySize)
 	}
 	if result.BytesWritten != int64(len(large)) || result.Path != "/workspace/big" {
 		t.Fatalf("result=%+v", result)

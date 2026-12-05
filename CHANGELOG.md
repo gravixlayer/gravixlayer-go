@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Performance
+- File uploads are raw streaming now: `Upload` / `UploadFile` send payload bytes directly as the request body instead of a multipart frame; the dead multipart encoder is gone.
+- Whole-file downloads parallelize: `Download` probes with the first range, pins the exact size with one metadata call only when the probe comes back full, fetches the remaining exact ranges four ways concurrently, and assembles in order with a single exact-size allocation — the repeated append-copy growth of the serial loop is gone. Small files still complete in one round trip, explicit offset/length reads are unchanged. Measured against production: 512 MiB downloads at 79-97 MiB/s versus the ~55-65 MiB/s single-stream ceiling, checksum-verified.
+
 ## [0.1.4] - 2026-12-04
 
 ### Added

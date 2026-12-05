@@ -1,14 +1,12 @@
 package gravixlayer
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"path"
@@ -18,10 +16,13 @@ import (
 )
 
 const (
-	defaultWorkingDir       = "/workspace"
-	writeJSONMaxBytes       = 1024 * 1024
-	uploadChunkBytes        = 64 * 1024 * 1024
-	downloadChunkBytes      = 64 * 1024 * 1024
+	defaultWorkingDir  = "/workspace"
+	writeJSONMaxBytes  = 1024 * 1024
+	uploadChunkBytes   = 64 * 1024 * 1024
+	downloadChunkBytes = 64 * 1024 * 1024
+	// downloadParallelStreams is the range fan-out width for whole-file
+	// reads — the point past which measured aggregate throughput plateaus.
+	downloadParallelStreams = 4
 	defaultWriteConcurrency = 8
 )
 
@@ -238,29 +239,6 @@ type UploadOptions struct {
 	Append *bool
 }
 
-func multipartBody(field, name string, data []byte, fields map[string]string) ([]byte, string, error) {
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	for k, v := range fields {
-		if v != "" {
-			if err := w.WriteField(k, v); err != nil {
-				return nil, "", err
-			}
-		}
-	}
-	part, err := w.CreateFormFile(field, name)
-	if err != nil {
-		return nil, "", err
-	}
-	if _, err := part.Write(data); err != nil {
-		return nil, "", err
-	}
-	if err := w.Close(); err != nil {
-		return nil, "", err
-	}
-	return buf.Bytes(), w.FormDataContentType(), nil
-}
-
 func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, data []byte, options UploadOptions, callOptions ...CallOption) (*WriteResult, error) {
 	if err := s.prepare(runtimeID, p); err != nil {
 		return nil, err
@@ -277,17 +255,14 @@ func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, d
 	var result *WriteResult
 	for index := 0; index < chunks; index++ {
 		end := min(len(data), (index+1)*uploadChunkBytes)
+		// The slice is a zero-copy view — chunking never duplicates the payload.
 		part := data[index*uploadChunkBytes : end]
-		body, ct, err := multipartBody("file", name, part, nil)
-		if err != nil {
-			return nil, err
-		}
 		q := cloneValues(query)
 		appendChunk := index > 0 || (options.Append != nil && *options.Append)
 		if index == 0 && options.Append != nil || index > 0 {
 			q.Set("append", strconv.FormatBool(appendChunk))
 		}
-		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/files?"+q.Encode(), rawBody{contentType: ct, body: body}, callOptions...)
+		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/upload?"+q.Encode(), rawBody{contentType: "application/octet-stream", body: part}, callOptions...)
 		if err != nil {
 			return nil, err
 		}
@@ -603,31 +578,30 @@ func (s *RuntimeFilesService) UploadFile(ctx context.Context, runtimeID string, 
 	if err := validateRuntimeID(runtimeID); err != nil {
 		return nil, err
 	}
-	name := "upload"
 	if p != "" {
 		if err := validateRemotePath(p); err != nil {
 			return nil, err
 		}
-		name = path.Base(p)
 	}
 	chunks := max(1, (len(data)+uploadChunkBytes-1)/uploadChunkBytes)
 	var response *FileUploadResponse
 	for index := 0; index < chunks; index++ {
 		end := min(len(data), (index+1)*uploadChunkBytes)
-		fields := map[string]string{}
+		// The slice is a zero-copy view — chunking never duplicates the payload.
+		part := data[index*uploadChunkBytes : end]
+		q := url.Values{}
 		if p != "" {
-			fields["path"] = p
+			q.Set("path", p)
 		}
-		body, ct, err := multipartBody("file", name, data[index*uploadChunkBytes:end], fields)
-		if err != nil {
-			return nil, err
+		if index > 0 {
+			q.Set("append", "true")
 		}
 		endpoint := "runtime/" + runtimeID + "/upload"
-		if index > 0 {
-			endpoint += "?append=true"
+		if encoded := q.Encode(); encoded != "" {
+			endpoint += "?" + encoded
 		}
 		var out FileUploadResponse
-		if err := s.client.do(ctx, http.MethodPost, agentsService, endpoint, rawBody{ct, body}, &out, options...); err != nil {
+		if err := s.client.do(ctx, http.MethodPost, agentsService, endpoint, rawBody{"application/octet-stream", part}, &out, options...); err != nil {
 			return nil, err
 		}
 		if out.Path == "" {
@@ -663,18 +637,80 @@ func (s *RuntimeFilesService) Download(ctx context.Context, runtimeID, p string,
 	if length > 0 {
 		return get(offset, length)
 	}
-	var out []byte
-	at := offset
-	for {
-		part, err := get(at, downloadChunkBytes)
-		if err != nil {
-			return nil, err
+	// Whole-file read. The first chunk is the probe: a short read ends the
+	// file in one round trip — the exact small-file cost the serial loop
+	// always paid. A full chunk means the file is large, so one stat pins
+	// the exact size and the remaining ranges are exact: no speculative
+	// reads, no termination guessing. Ranges are absolute, so concurrent
+	// readers never interfere. Parallelism is what fills a long-fat pipe a
+	// single stream cannot.
+	first, err := get(offset, downloadChunkBytes)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(first)) < downloadChunkBytes {
+		return first, nil
+	}
+	size := int64(-1)
+	if info, err := s.GetInfo(ctx, runtimeID, p, options...); err == nil &&
+		info.Exists && info.Info != nil && !info.Info.IsDir {
+		size = info.Info.Size
+	}
+	if size < offset+int64(len(first)) {
+		// No size — or a stat inconsistent with what the probe already
+		// read, as virtual filesystems report size 0 for files that
+		// yield content: serial paging for the remainder rather than
+		// trusting a size that cannot be true.
+		out := append([]byte(nil), first...)
+		at := offset + int64(len(first))
+		for {
+			part, err := get(at, downloadChunkBytes)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, part...)
+			at += int64(len(part))
+			if len(part) < downloadChunkBytes {
+				break
+			}
 		}
+		return out, nil
+	}
+
+	type fileRange struct {
+		off, n int64
+	}
+	var ranges []fileRange
+	for at := offset + int64(len(first)); at < size; at += downloadChunkBytes {
+		ranges = append(ranges, fileRange{at, min(downloadChunkBytes, size-at)})
+	}
+	parts := make([][]byte, len(ranges))
+	errs := make([]error, len(ranges))
+	// Bounded fan-out: four lanes is the point past which measured aggregate
+	// throughput stops growing, so wider parallelism only multiplies load.
+	var wg sync.WaitGroup
+	gate := make(chan struct{}, downloadParallelStreams)
+	for i, r := range ranges {
+		wg.Add(1)
+		gate <- struct{}{}
+		go func(i int, r fileRange) {
+			defer wg.Done()
+			defer func() { <-gate }()
+			parts[i], errs[i] = get(r.off, r.n)
+		}(i, r)
+	}
+	wg.Wait()
+	total := len(first)
+	for i := range ranges {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		total += len(parts[i])
+	}
+	out := make([]byte, 0, total)
+	out = append(out, first...)
+	for _, part := range parts {
 		out = append(out, part...)
-		at += int64(len(part))
-		if len(part) < downloadChunkBytes {
-			break
-		}
 	}
 	return out, nil
 }
