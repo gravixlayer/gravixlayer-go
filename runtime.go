@@ -90,7 +90,7 @@ type CreateRuntimeOptions struct {
 	// transition to running or a terminal status.
 	Wait *bool `json:"wait,omitempty"`
 	// AutoPause selects whether the idle auto-pause sweep may convict this
-	// runtime. Nil applies the platform posture (on).
+	// runtime. Nil applies the platform posture (off — opt-in).
 	AutoPause *bool `json:"auto_pause,omitempty"`
 	// IdlePauseSeconds is the continuous verified-quiet idle window before
 	// the sweep pauses the runtime — bounded 300–43200 server-side,
