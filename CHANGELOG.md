@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Performance
+- Large whole-file uploads parallelize: `Upload` with a payload of 16 MiB or more writes disjoint absolute ranges four ways concurrently — the first range lands serially so no writer races the file's creation, every later range carries its own position, completion order is irrelevant because the ranges never overlap, and retrying a range is idempotent because an absolute write always lands the same bytes. Range sizing is `min(64 MiB, size/4)` so mid-large files use the full writer count. Appending keeps its exact serial chained shape, and small uploads stay a single round trip unchanged. Writes are context-cancellable at every range boundary.
 - File uploads are raw streaming now: `Upload` / `UploadFile` send payload bytes directly as the request body instead of a multipart frame; the dead multipart encoder is gone.
 - Whole-file downloads parallelize: `Download` probes with the first range, pins the exact size with one metadata call only when the probe comes back full, fetches the remaining exact ranges four ways concurrently, and assembles in order with a single exact-size allocation — the repeated append-copy growth of the serial loop is gone. Small files still complete in one round trip, explicit offset/length reads are unchanged. Measured against production: 512 MiB downloads at 79-97 MiB/s versus the ~55-65 MiB/s single-stream ceiling, checksum-verified.
 

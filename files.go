@@ -20,6 +20,11 @@ const (
 	writeJSONMaxBytes  = 1024 * 1024
 	uploadChunkBytes   = 64 * 1024 * 1024
 	downloadChunkBytes = 64 * 1024 * 1024
+	// Parallel ranged upload engages only past this size — below it a serial
+	// upload is already at the round-trip floor and splitting buys nothing.
+	uploadParallelMinBytes = 16 * 1024 * 1024
+	// Bounded writer count — measured aggregate throughput plateaus here.
+	uploadParallelStreams = 4
 	// downloadParallelStreams is the range fan-out width for whole-file
 	// reads — the point past which measured aggregate throughput plateaus.
 	downloadParallelStreams = 4
@@ -253,6 +258,96 @@ func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, d
 	}
 	chunks := max(1, (len(data)+uploadChunkBytes-1)/uploadChunkBytes)
 	var result *WriteResult
+	var resultMu sync.Mutex
+	writePart := func(part []byte, q url.Values) error {
+		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/upload?"+q.Encode(), rawBody{contentType: "application/octet-stream", body: part}, callOptions...)
+		if err != nil {
+			return err
+		}
+		parsed := parseFirstUploadedFile(dataOut, p, name, int64(len(data)))
+		resultMu.Lock()
+		result = parsed
+		resultMu.Unlock()
+		return nil
+	}
+
+	// Large whole-file uploads write disjoint absolute ranges in parallel:
+	// the first range lands serially so no writer races the file's creation,
+	// and every later range carries its own position — completion order is
+	// irrelevant because the ranges never overlap, and retrying a range is
+	// idempotent because an absolute write always lands the same bytes.
+	// Appending has no stable position to write at, and small payloads are
+	// already a single round trip, so both keep the exact serial shape they
+	// have always had.
+	appending := options.Append != nil && *options.Append
+	if !appending && len(data) >= uploadParallelMinBytes {
+		rangeBytes := min(uploadChunkBytes, (len(data)+uploadParallelStreams-1)/uploadParallelStreams)
+		ranges := (len(data) + rangeBytes - 1) / rangeBytes
+		rangeQuery := func(index int) url.Values {
+			q := cloneValues(query)
+			if options.Append != nil {
+				q.Set("append", "false")
+			}
+			if index > 0 {
+				q.Set("offset", strconv.Itoa(index*rangeBytes))
+			}
+			return q
+		}
+		partAt := func(index int) []byte {
+			end := min(len(data), (index+1)*rangeBytes)
+			return data[index*rangeBytes : end]
+		}
+		if err := writePart(partAt(0), rangeQuery(0)); err != nil {
+			return nil, err
+		}
+		var firstErr error
+		var errMu sync.Mutex
+		var wg sync.WaitGroup
+		next := make(chan int)
+		workers := min(uploadParallelStreams, ranges-1)
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for index := range next {
+					if err := writePart(partAt(index), rangeQuery(index)); err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+					}
+				}
+			}()
+		}
+	feed:
+		for index := 1; index < ranges; index++ {
+			errMu.Lock()
+			failed := firstErr != nil
+			errMu.Unlock()
+			if failed {
+				break
+			}
+			select {
+			case next <- index:
+			case <-ctx.Done():
+				break feed
+			}
+		}
+		close(next)
+		wg.Wait()
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = &WriteResult{Path: p, Name: name, Type: "file", Size: int64(len(data))}
+		}
+		return result, nil
+	}
+
 	for index := 0; index < chunks; index++ {
 		end := min(len(data), (index+1)*uploadChunkBytes)
 		// The slice is a zero-copy view — chunking never duplicates the payload.
@@ -262,11 +357,9 @@ func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, d
 		if index == 0 && options.Append != nil || index > 0 {
 			q.Set("append", strconv.FormatBool(appendChunk))
 		}
-		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/upload?"+q.Encode(), rawBody{contentType: "application/octet-stream", body: part}, callOptions...)
-		if err != nil {
+		if err := writePart(part, q); err != nil {
 			return nil, err
 		}
-		result = parseFirstUploadedFile(dataOut, p, name, int64(len(data)))
 	}
 	if result == nil {
 		result = &WriteResult{Path: p, Name: name, Type: "file", Size: int64(len(data))}
