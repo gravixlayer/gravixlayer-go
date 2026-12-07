@@ -148,23 +148,23 @@ func BrowserCoords(x, y float64) ElementTarget {
 // (the Persona seed) draw the hardware block as one correlated tuple;
 // explicit claims override per field.
 type BrowserFingerprint struct {
-	UserAgent            string  `json:"user_agent,omitempty"`
-	Platform             string  `json:"platform,omitempty"`
-	UAFullVersion        string  `json:"ua_full_version,omitempty"`
-	Locale               string  `json:"locale,omitempty"`
-	TimezoneID           string  `json:"timezone_id,omitempty"`
-	GeolocationLat       float64 `json:"geolocation_lat,omitempty"`
-	GeolocationLon       float64 `json:"geolocation_lon,omitempty"`
-	GeolocationAccuracy  float64 `json:"geolocation_accuracy,omitempty"`
-	Mobile               bool    `json:"mobile,omitempty"`
-	ScreenWidth          int     `json:"screen_width,omitempty"`
-	ScreenHeight         int     `json:"screen_height,omitempty"`
-	DevicePixelRatio     float64 `json:"device_pixel_ratio,omitempty"`
-	HardwareConcurrency  int     `json:"hardware_concurrency,omitempty"`
-	DeviceMemoryGB       int     `json:"device_memory_gb,omitempty"`
-	WebGLVendor          string  `json:"webgl_vendor,omitempty"`
-	WebGLRenderer        string  `json:"webgl_renderer,omitempty"`
-	ColorDepth           int     `json:"color_depth,omitempty"`
+	UserAgent           string  `json:"user_agent,omitempty"`
+	Platform            string  `json:"platform,omitempty"`
+	UAFullVersion       string  `json:"ua_full_version,omitempty"`
+	Locale              string  `json:"locale,omitempty"`
+	TimezoneID          string  `json:"timezone_id,omitempty"`
+	GeolocationLat      float64 `json:"geolocation_lat,omitempty"`
+	GeolocationLon      float64 `json:"geolocation_lon,omitempty"`
+	GeolocationAccuracy float64 `json:"geolocation_accuracy,omitempty"`
+	Mobile              bool    `json:"mobile,omitempty"`
+	ScreenWidth         int     `json:"screen_width,omitempty"`
+	ScreenHeight        int     `json:"screen_height,omitempty"`
+	DevicePixelRatio    float64 `json:"device_pixel_ratio,omitempty"`
+	HardwareConcurrency int     `json:"hardware_concurrency,omitempty"`
+	DeviceMemoryGB      int     `json:"device_memory_gb,omitempty"`
+	WebGLVendor         string  `json:"webgl_vendor,omitempty"`
+	WebGLRenderer       string  `json:"webgl_renderer,omitempty"`
+	ColorDepth          int     `json:"color_depth,omitempty"`
 }
 
 // CaptchaSolverConfig arms autonomous captcha solving for the browser's

@@ -73,7 +73,7 @@ type SecretInput struct {
 }
 
 type IdentityService struct {
-	client    *Client
+	client      *Client
 	Providers   *SecretProvidersService
 	Collections *CollectionsService
 }
