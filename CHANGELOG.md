@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-07
+
 ### Added
 - Custom domains surface on `Client.Domains` — the full eleven-endpoint
   contract: `Create` / `List` / `Get` / `Verify` / `Delete` manage ownership
