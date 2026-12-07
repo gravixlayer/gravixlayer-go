@@ -3,6 +3,19 @@
 ## [Unreleased]
 
 ### Added
+- Custom domains surface on `Client.Domains` — the full eleven-endpoint
+  contract: `Create` / `List` / `Get` / `Verify` / `Delete` manage ownership
+  challenges (the TXT record is presented verbatim in `Verification`, the
+  exact name/value pair to publish); `Attach` / `ListRoutes` / `GetRoute` /
+  `Repoint` / `Detach` / `Refresh` manage hostname routes (each route
+  carries its CNAME instructions in `Dns`). `VerifyResult` embeds the
+  verification object flat — the wire shape is one object — and parses
+  `CheckError` as a nil-preserving pointer so the incomplete branch
+  distinguishes "the authoritative check itself failed, retry" (true) from
+  "the token is genuinely absent, fix the DNS" (false). `RouteTargetInput`
+  enforces exactly-one-target client-side — `RuntimeID`+`Port` for a web
+  service or `AgentID` for an agent endpoint — before any HTTP call, since
+  the wire contract rejects a body carrying both or neither.
 - Browser extraction/enterprise surface on `Runtime.Browser`: `WaitControl`
   blocks until the control mode completes a human handoff; `CaptchaSolve`
   injects a solver-issued challenge token into the detected widget;

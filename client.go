@@ -175,6 +175,7 @@ type Client struct {
 	Identity        *IdentityService
 	NetworkPolicies *NetworkPoliciesService
 	Storage         *StorageService
+	Domains         *DomainsService
 }
 
 // NewClient constructs a production-ready client. The returned client uses a
@@ -244,6 +245,7 @@ func NewClient(options ...ClientOption) (*Client, error) {
 	c.Identity = &IdentityService{client: c, Providers: &SecretProvidersService{client: c}}
 	c.NetworkPolicies = &NetworkPoliciesService{client: c}
 	c.Storage = newStorageService(c)
+	c.Domains = &DomainsService{client: c}
 	return c, nil
 }
 
