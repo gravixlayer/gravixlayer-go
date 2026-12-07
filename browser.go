@@ -442,13 +442,13 @@ type BrowserActionOptions struct {
 	// Wait is presence-tracked — nil preserves legacy synchronous behavior;
 	// an explicit non-nil false opts into async execution whose outcome is
 	// collected through ActionStatus. Async requires an IdempotencyKey.
-	Wait            *bool
-	DelayMS         int
-	DX              int
-	DY              int
-	Option          string
-	DropTarget      *ElementTarget
-	Paths           []string
+	Wait       *bool
+	DelayMS    int
+	DX         int
+	DY         int
+	Option     string
+	DropTarget *ElementTarget
+	Paths      []string
 }
 
 func (s *RuntimeBrowserService) act(ctx context.Context, runtimeID, browserID, verb string, target *ElementTarget, options BrowserActionOptions, callOptions ...CallOption) (*BrowserActionResult, error) {
