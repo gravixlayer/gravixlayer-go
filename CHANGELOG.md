@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
-## [0.1.7] - 2026-12-07
+### Added
+- Browser surface completeness: `BrowserFingerprint` is now a typed struct carrying the full hardware-coherence block (`ScreenWidth`/`ScreenHeight`/`DevicePixelRatio`/`HardwareConcurrency`/`DeviceMemoryGB`/`WebGLVendor`/`WebGLRenderer`/`ColorDepth` plus the UA/geo/mobile claims), with omitempty wire semantics that are correct because a zero claim is never a valid persona. `CaptchaSolverConfig` types the solver-arming object (`KeySecretRef` required, vendor preset or explicit endpoint). Both replace the pass-through `map[string]any` fields on `BrowserOpenOptions` — a pre-1.0 breaking refinement toward typed-first-class surfaces.
+- `Download` takes `BrowserDownloadGetOptions{MetaOnly, WantChecksum}` instead of a bare bool — `WantChecksum` returns the server's SHA-256 for integrity verification.
 
 ### Fixed
-- `browser.go` rustfmt-equivalent drift corrected: the file shipped in the browser extraction surface was never passed through gofmt, which the release workflow correctly refused. No behavioral change.
-
 - Browser platform depth surface: `ActionCancel` cooperatively cancels a
   running command with truthful terminal replay; `Fetch` issues HTTP GET
   through the browser's own network stack; `PauseRules` sets declarative
@@ -15,6 +15,10 @@
   links so a human can type portal credentials into the hosted form —
   values land in a provider without ever crossing the agent's context.
 
+## [0.1.7] - 2026-12-07
+
+### Fixed
+- `browser.go` rustfmt-equivalent drift corrected: the file shipped in the browser extraction surface was never passed through gofmt, which the release workflow correctly refused. No behavioral change.
 
 ## [0.1.6] - 2026-12-07
 

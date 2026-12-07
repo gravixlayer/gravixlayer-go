@@ -371,9 +371,9 @@ func TestBrowserDirectMethodsValidateIdentifiersBeforeNetwork(t *testing.T) {
 	browser := client.Runtime.Browser
 	cases := map[string]error{}
 	_, cases["list runtime"] = browser.List(ctx, "")
-	_, cases["download runtime"] = browser.Download(ctx, "", "browser", "download", false)
-	_, cases["download browser"] = browser.Download(ctx, testRuntimeID, "", "download", false)
-	_, cases["download id"] = browser.Download(ctx, testRuntimeID, "browser", "", false)
+	_, cases["download runtime"] = browser.Download(ctx, "", "browser", "download", BrowserDownloadGetOptions{})
+	_, cases["download browser"] = browser.Download(ctx, testRuntimeID, "", "download", BrowserDownloadGetOptions{})
+	_, cases["download id"] = browser.Download(ctx, testRuntimeID, "browser", "", BrowserDownloadGetOptions{})
 	_, cases["delete download id"] = browser.DeleteDownload(ctx, testRuntimeID, "browser", "", false)
 	_, cases["events runtime"] = browser.Events(ctx, "", "browser", 0, "", 0)
 	_, cases["events browser"] = browser.Events(ctx, testRuntimeID, "", 0, "", 0)

@@ -141,6 +141,41 @@ func BrowserCoords(x, y float64) ElementTarget {
 	return ElementTarget{By: "coords", Attrs: map[string]string{"x": strconv.FormatFloat(x, 'f', -1, 64), "y": strconv.FormatFloat(y, 'f', -1, 64)}}
 }
 
+// BrowserFingerprint carries coherent device-persona claims for the
+// browser's default context. Every field is optional — zero values are
+// omitted from the wire, which is correct semantics because a zero claim
+// (screen width 0, zero cores) is never a valid persona. Generated personas
+// (the Persona seed) draw the hardware block as one correlated tuple;
+// explicit claims override per field.
+type BrowserFingerprint struct {
+	UserAgent            string  `json:"user_agent,omitempty"`
+	Platform             string  `json:"platform,omitempty"`
+	UAFullVersion        string  `json:"ua_full_version,omitempty"`
+	Locale               string  `json:"locale,omitempty"`
+	TimezoneID           string  `json:"timezone_id,omitempty"`
+	GeolocationLat       float64 `json:"geolocation_lat,omitempty"`
+	GeolocationLon       float64 `json:"geolocation_lon,omitempty"`
+	GeolocationAccuracy  float64 `json:"geolocation_accuracy,omitempty"`
+	Mobile               bool    `json:"mobile,omitempty"`
+	ScreenWidth          int     `json:"screen_width,omitempty"`
+	ScreenHeight         int     `json:"screen_height,omitempty"`
+	DevicePixelRatio     float64 `json:"device_pixel_ratio,omitempty"`
+	HardwareConcurrency  int     `json:"hardware_concurrency,omitempty"`
+	DeviceMemoryGB       int     `json:"device_memory_gb,omitempty"`
+	WebGLVendor          string  `json:"webgl_vendor,omitempty"`
+	WebGLRenderer        string  `json:"webgl_renderer,omitempty"`
+	ColorDepth           int     `json:"color_depth,omitempty"`
+}
+
+// CaptchaSolverConfig arms autonomous captcha solving for the browser's
+// lifetime. KeySecretRef is a vault secret reference — never the key
+// material itself. Set either a vendor preset or an explicit endpoint.
+type CaptchaSolverConfig struct {
+	KeySecretRef string `json:"key_secret_ref"`
+	Vendor       string `json:"vendor,omitempty"`
+	Endpoint     string `json:"endpoint,omitempty"`
+}
+
 type BrowserOpenOptions struct {
 	Engine        string
 	Headless      *bool
@@ -148,9 +183,9 @@ type BrowserOpenOptions struct {
 	Args          []string
 	URL           string
 	CaptchaPolicy string
-	// CaptchaSolver arms autonomous captcha solving: {"key_secret_ref": ..., "vendor": ...} or an explicit "endpoint".
-	CaptchaSolver map[string]any
-	Fingerprint   map[string]any
+	// CaptchaSolver arms autonomous captcha solving for the browser's lifetime.
+	CaptchaSolver *CaptchaSolverConfig
+	Fingerprint   *BrowserFingerprint
 	// BlockResources drops heavy passive resource classes
 	// (image|media|font|stylesheet) for the browser's lifetime — proxied
 	// egress is metered bandwidth, so this is the largest cost lever a
@@ -661,7 +696,15 @@ type BrowserDownloadResult struct {
 	Data  string
 }
 
-func (s *RuntimeBrowserService) Download(ctx context.Context, r, b, downloadID string, metaOnly bool, options ...CallOption) (*BrowserDownloadResult, error) {
+// BrowserDownloadGetOptions tunes a download fetch — MetaOnly returns the
+// entry without bytes; WantChecksum includes the file's SHA-256 so callers
+// can verify integrity without trusting the transport.
+type BrowserDownloadGetOptions struct {
+	MetaOnly     bool
+	WantChecksum bool
+}
+
+func (s *RuntimeBrowserService) Download(ctx context.Context, r, b, downloadID string, get BrowserDownloadGetOptions, options ...CallOption) (*BrowserDownloadResult, error) {
 	if err := validateBrowserIDs(r, b); err != nil {
 		return nil, err
 	}
@@ -669,8 +712,15 @@ func (s *RuntimeBrowserService) Download(ctx context.Context, r, b, downloadID s
 		return nil, err
 	}
 	endpoint := s.path(r, b, "/downloads/"+url.PathEscape(downloadID))
-	if metaOnly {
-		endpoint += "?meta_only=true"
+	qs := make([]string, 0, 2)
+	if get.MetaOnly {
+		qs = append(qs, "meta_only=true")
+	}
+	if get.WantChecksum {
+		qs = append(qs, "want_checksum=true")
+	}
+	if len(qs) > 0 {
+		endpoint += "?" + strings.Join(qs, "&")
 	}
 	var raw struct {
 		Entry *BrowserDownload `json:"entry"`
