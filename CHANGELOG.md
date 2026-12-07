@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-07
+
 ### Fixed
 - `browser.go` rustfmt-equivalent drift corrected: the file shipped in the browser extraction surface was never passed through gofmt, which the release workflow correctly refused. No behavioral change.
 
