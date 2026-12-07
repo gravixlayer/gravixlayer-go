@@ -242,7 +242,11 @@ func NewClient(options ...ClientOption) (*Client, error) {
 	c.Templates = &TemplatesService{client: c}
 	c.Snapshots = &SnapshotsService{client: c}
 	c.Agents = &AgentsService{client: c}
-	c.Identity = &IdentityService{client: c, Providers: &SecretProvidersService{client: c}}
+	c.Identity = &IdentityService{
+		client:      c,
+		Providers:   &SecretProvidersService{client: c},
+		Collections: &CollectionsService{client: c},
+	}
 	c.NetworkPolicies = &NetworkPoliciesService{client: c}
 	c.Storage = newStorageService(c)
 	c.Domains = &DomainsService{client: c}

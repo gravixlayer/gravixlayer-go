@@ -74,7 +74,8 @@ type SecretInput struct {
 
 type IdentityService struct {
 	client    *Client
-	Providers *SecretProvidersService
+	Providers   *SecretProvidersService
+	Collections *CollectionsService
 }
 type SecretProvidersService struct{ client *Client }
 
@@ -764,4 +765,60 @@ func (s *NetworkPoliciesService) ListForRuntime(ctx context.Context, runtimeID s
 
 func isSystemDefaultPolicy(policy NetworkPolicy) bool {
 	return (policy.IsSystem && policy.IsDefault) || policy.Name == "System Default"
+}
+
+// ---- credential collections ----
+
+// CollectionsService mints and manages one-time credential-collection
+// links — the human-onboarding half of the vault. The collected values
+// land in a provider without ever crossing the agent's context.
+type CollectionsService struct{ client *Client }
+
+// CreateCollectionOptions scopes a collection mint.
+type CreateCollectionOptions struct {
+	AllowedOrigins []string
+	RuntimeID      string
+	TtlMS          int64
+	ProjectID      string
+}
+
+// Create mints a one-time collection link. The response carries "token"
+// exactly once — the raw bearer is never stored server-side.
+func (s *CollectionsService) Create(ctx context.Context, name string, keys []string, options CreateCollectionOptions, callOptions ...CallOption) (map[string]any, error) {
+	body := map[string]any{"name": name, "keys": keys}
+	if len(options.AllowedOrigins) > 0 {
+		body["allowed_origins"] = options.AllowedOrigins
+	}
+	if options.RuntimeID != "" {
+		body["runtime_id"] = options.RuntimeID
+	}
+	if options.TtlMS > 0 {
+		body["ttl_ms"] = options.TtlMS
+	}
+	if options.ProjectID != "" {
+		body["project_id"] = options.ProjectID
+	}
+	var out map[string]any
+	err := s.client.do(ctx, http.MethodPost, identityServiceName, "collections", jsonBody{body}, &out, callOptions...)
+	return out, err
+}
+
+// List returns collection sessions — metadata only, never tokens.
+func (s *CollectionsService) List(ctx context.Context, callOptions ...CallOption) (map[string]any, error) {
+	var out map[string]any
+	err := s.client.do(ctx, http.MethodGet, identityServiceName, "collections", nil, &out, callOptions...)
+	return out, err
+}
+
+// Get returns one collection session's status.
+func (s *CollectionsService) Get(ctx context.Context, id string, callOptions ...CallOption) (map[string]any, error) {
+	var out map[string]any
+	err := s.client.do(ctx, http.MethodGet, identityServiceName, "collections/"+id, nil, &out, callOptions...)
+	return out, err
+}
+
+// Revoke revokes a pending collection link.
+func (s *CollectionsService) Revoke(ctx context.Context, id string, callOptions ...CallOption) error {
+	var out map[string]any
+	return s.client.do(ctx, http.MethodDelete, identityServiceName, "collections/"+id, nil, &out, callOptions...)
 }

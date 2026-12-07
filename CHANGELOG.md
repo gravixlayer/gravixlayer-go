@@ -7,6 +7,15 @@
 ### Fixed
 - `browser.go` rustfmt-equivalent drift corrected: the file shipped in the browser extraction surface was never passed through gofmt, which the release workflow correctly refused. No behavioral change.
 
+- Browser platform depth surface: `ActionCancel` cooperatively cancels a
+  running command with truthful terminal replay; `Fetch` issues HTTP GET
+  through the browser's own network stack; `PauseRules` sets declarative
+  human-handoff triggers.
+- Credential collection (`Identity.Collections`): mint one-time collection
+  links so a human can type portal credentials into the hosted form —
+  values land in a provider without ever crossing the agent's context.
+
+
 ## [0.1.6] - 2026-12-07
 
 ### Added

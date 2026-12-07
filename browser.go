@@ -148,6 +148,8 @@ type BrowserOpenOptions struct {
 	Args          []string
 	URL           string
 	CaptchaPolicy string
+	// CaptchaSolver arms autonomous captcha solving: {"key_secret_ref": ..., "vendor": ...} or an explicit "endpoint".
+	CaptchaSolver map[string]any
 	Fingerprint   map[string]any
 	// BlockResources drops heavy passive resource classes
 	// (image|media|font|stylesheet) for the browser's lifetime — proxied
@@ -212,6 +214,9 @@ func (s *RuntimeBrowserService) Open(ctx context.Context, runtimeID string, opti
 	}
 	if options.CaptchaPolicy != "" {
 		body["captcha_policy"] = options.CaptchaPolicy
+	}
+	if options.CaptchaSolver != nil {
+		body["captcha_solver"] = options.CaptchaSolver
 	}
 	if options.Fingerprint != nil {
 		body["fingerprint"] = options.Fingerprint
@@ -961,7 +966,7 @@ func (s *RuntimeBrowserService) CaptchaSolve(ctx context.Context, r, b, token, t
 // to actions run with Wait set false. waitMS 0 is a non-blocking poll;
 // otherwise the call blocks to terminal state or the deadline. The result
 // carries the same shape the action itself returns, with State
-// running|done|error.
+// running|done|error|canceled.
 func (s *RuntimeBrowserService) ActionStatus(ctx context.Context, r, b, commandID string, waitMS int, options ...CallOption) (*BrowserActionResult, error) {
 	body := map[string]any{"command_id": commandID}
 	if waitMS > 0 {
@@ -970,6 +975,69 @@ func (s *RuntimeBrowserService) ActionStatus(ctx context.Context, r, b, commandI
 	var out BrowserActionResult
 	err := s.post(ctx, r, b, "/action_status", body, &out, options...)
 	return &out, err
+}
+
+// ActionCancel cooperatively cancels a running command — cancellation is
+// observed at input-safe checkpoints, partial progress reports honestly, and
+// the terminal record reads State canceled. Canceling a finished command
+// replays its terminal outcome; unknown handles error.
+func (s *RuntimeBrowserService) ActionCancel(ctx context.Context, r, b, commandID string, graceMS int, options ...CallOption) (*BrowserActionResult, error) {
+	body := map[string]any{"command_id": commandID}
+	if graceMS > 0 {
+		body["grace_ms"] = graceMS
+	}
+	var out BrowserActionResult
+	err := s.post(ctx, r, b, "/action_cancel", body, &out, options...)
+	return &out, err
+}
+
+// BrowserFetchResult is the outcome of an HTTP GET through the browser's
+// own network stack.
+type BrowserFetchResult struct {
+	Success    bool              `json:"success"`
+	Status     int               `json:"status"`
+	Headers    map[string]string `json:"headers"`
+	BodyBase64 string            `json:"body_base64"`
+	Truncated  bool              `json:"truncated"`
+	Error      string            `json:"error"`
+	BytesTotal int64             `json:"bytes_total"`
+}
+
+// Fetch issues an HTTP GET through the browser's own network stack — the
+// browser's TLS fingerprint, the context's cookie jar, and the proxy chain
+// apply exactly as they do to navigation.
+func (s *RuntimeBrowserService) Fetch(ctx context.Context, r, b, url, targetID string, timeoutMS, maxBytes int, disableCache bool, options ...CallOption) (*BrowserFetchResult, error) {
+	body := map[string]any{"method": "GET", "url": url, "target_id": targetID}
+	if timeoutMS > 0 {
+		body["timeout_ms"] = timeoutMS
+	}
+	if maxBytes > 0 {
+		body["max_bytes"] = maxBytes
+	}
+	if disableCache {
+		body["disable_cache"] = true
+	}
+	var out BrowserFetchResult
+	err := s.post(ctx, r, b, "/fetch", body, &out, options...)
+	return &out, err
+}
+
+// BrowserPauseRule is one declarative human-handoff trigger — Kind is
+// captcha, dialog, url, or selector; Pattern carries the url substring or
+// css selector for those kinds.
+type BrowserPauseRule struct {
+	Kind    string `json:"kind"`
+	Pattern string `json:"pattern,omitempty"`
+}
+
+// PauseRules sets declarative human-handoff triggers — the first match
+// flips control to human and disarms (one-shot). Replace semantics; an
+// empty slice clears.
+func (s *RuntimeBrowserService) PauseRules(ctx context.Context, r, b string, rules []BrowserPauseRule, options ...CallOption) error {
+	body := map[string]any{"rules": rules}
+	var out map[string]any
+	err := s.post(ctx, r, b, "/pause_rules", body, &out, options...)
+	return err
 }
 
 // FillForm fills many fields in one call — every field resolved,
