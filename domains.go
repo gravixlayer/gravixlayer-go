@@ -91,12 +91,15 @@ type RouteTargetInput struct {
 }
 
 func (t RouteTargetInput) body() (map[string]any, error) {
-	hasRuntime := strings.TrimSpace(t.RuntimeID) != ""
+	hasRuntime := strings.TrimSpace(t.RuntimeID) != "" || t.Port != 0
 	hasAgent := strings.TrimSpace(t.AgentID) != ""
 	if hasRuntime == hasAgent {
 		return nil, invalidf("exactly one target is required: RuntimeID+Port for a web service, or AgentID for an agent endpoint")
 	}
 	if hasRuntime {
+		if strings.TrimSpace(t.RuntimeID) == "" {
+			return nil, invalidf("RuntimeID is required with Port")
+		}
 		if t.Port < 1 || t.Port > 65535 {
 			return nil, invalidf("target port must be between 1 and 65535, got %d", t.Port)
 		}

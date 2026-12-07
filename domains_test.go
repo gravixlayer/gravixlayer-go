@@ -289,3 +289,16 @@ func TestDomainsEmptyArgumentValidation(t *testing.T) {
 		t.Error("empty refresh id")
 	}
 }
+
+func TestDomainsPortWithAgentIsRefused(t *testing.T) {
+	// Port is a web-service signal in every SDK: carrying it alongside an
+	// agent target is the both-targets violation, never silently dropped.
+	_, err := RouteTargetInput{AgentID: "agent-9", Port: 8080}.body()
+	if err == nil {
+		t.Fatal("agent+port must be refused as the both-targets case")
+	}
+	_, err = RouteTargetInput{Port: 8080}.body()
+	if err == nil {
+		t.Fatal("port alone must be refused")
+	}
+}
