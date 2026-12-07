@@ -188,6 +188,15 @@ func TestBrowserPlane(t *testing.T) {
 		"extensionUnload": func() error { _, e := b.ExtensionUnload(ctx, testRuntimeID, "b", "x"); return e },
 		"cdp":             func() error { _, e := b.CDPEndpoint(ctx, testRuntimeID, "b", 0, ""); return e },
 		"cdpstop":         func() error { return b.CDPEndpointStop(ctx, testRuntimeID, "b") },
+		"bidi":            func() error { _, e := b.BiDiEndpoint(ctx, testRuntimeID, "b", 0, ""); return e },
+		"bidistop":        func() error { return b.BiDiEndpointStop(ctx, testRuntimeID, "b") },
+		"waitcontrol":     func() error { _, e := b.WaitControl(ctx, testRuntimeID, "b", "agent", 0); return e },
+		"captchasolve":    func() error { _, e := b.CaptchaSolve(ctx, testRuntimeID, "b", "tok", ""); return e },
+		"actionstatus":    func() error { _, e := b.ActionStatus(ctx, testRuntimeID, "b", "k", 0); return e },
+		"fillform": func() error {
+			_, e := b.FillForm(ctx, testRuntimeID, "b", []BrowserFieldFill{{Target: BrowserRef("e1"), Text: "x"}}, BrowserActionOptions{})
+			return e
+		},
 		"approval":        func() error { _, e := b.ApprovalRequest(ctx, testRuntimeID, "b", nil); return e },
 		"approvalresolve": func() error { _, e := b.ApprovalResolve(ctx, testRuntimeID, "b", "x", true); return e },
 		"content":         func() error { _, e := b.Content(ctx, testRuntimeID, "b", "t"); return e },

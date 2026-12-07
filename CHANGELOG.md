@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Browser extraction/enterprise surface on `Runtime.Browser`: `WaitControl`
+  blocks until the control mode completes a human handoff; `CaptchaSolve`
+  injects a solver-issued challenge token into the detected widget;
+  `ActionStatus` polls or long-polls an async command handle; `BiDiEndpoint`
+  / `BiDiEndpointStop` manage the WebDriver-BiDi attach endpoint; `FillForm`
+  fills many fields in one call with per-field outcomes. Actions accept
+  exactly-once/async execution controls — `BrowserActionOptions` gains
+  `IdempotencyKey` (browser-scoped dedupe with parameter-mismatch refusal)
+  and `Wait` (a nil-preserving pointer: nil keeps synchronous behavior,
+  explicit false opts into async acceptance whose outcome is collected
+  through `ActionStatus`). `Fill` accepts `TotpSeed` for point-of-use
+  RFC 6238 codes. `BrowserOpenOptions` gains `BlockResources` bandwidth
+  policy, `Persona` seeded coherent fingerprints, and `SignAgentURL` /
+  `SignKeySeed` request-signing identity.
+- `BrowserActionResult` carries the full outcome shape: `InterruptedBy` /
+  `Progress` / `ProgressTotal` for dialog-interrupted input, `FieldResults`
+  for batch fills, and `CommandID` / `State` for async execution.
+
+
 ## [0.1.5] - 2026-12-06
 
 ### Performance

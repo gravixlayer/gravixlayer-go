@@ -71,6 +71,35 @@ type BrowserActionResult struct {
 	Settled   bool   `json:"settled"`
 	URL       string `json:"url"`
 	Reason    string `json:"reason"`
+	// InterruptedBy names what stopped a multi-step input early ("dialog") —
+	// empty when the batch ran to completion. Progress/ProgressTotal carry
+	// how far it got.
+	InterruptedBy string `json:"interrupted_by,omitempty"`
+	Progress      int    `json:"progress,omitempty"`
+	ProgressTotal int    `json:"progress_total,omitempty"`
+	// FieldResults carries per-field outcomes of a fill_form batch.
+	FieldResults []BrowserFieldResult `json:"field_results,omitempty"`
+	// CommandID is the exactly-once command handle (the idempotency key);
+	// State is running|done|error for async execution.
+	CommandID string `json:"command_id,omitempty"`
+	State     string `json:"state,omitempty"`
+}
+
+// BrowserFieldResult is the per-field outcome of a fill_form batch entry.
+type BrowserFieldResult struct {
+	Field int    `json:"field"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+}
+
+// BrowserFieldFill is one entry of a FillForm batch: the target plus the
+// value semantics of a lone fill.
+type BrowserFieldFill struct {
+	Target         ElementTarget `json:"target"`
+	Text           string        `json:"text,omitempty"`
+	SecretValue    bool          `json:"secret_value,omitempty"`
+	AllowedOrigins []string      `json:"allowed_origins,omitempty"`
+	TotpSeed       string        `json:"totp_seed,omitempty"`
 }
 type BrowserDownload struct {
 	ID       string `json:"id"`
@@ -120,6 +149,24 @@ type BrowserOpenOptions struct {
 	URL           string
 	CaptchaPolicy string
 	Fingerprint   map[string]any
+	// BlockResources drops heavy passive resource classes
+	// (image|media|font|stylesheet) for the browser's lifetime — proxied
+	// egress is metered bandwidth, so this is the largest cost lever a
+	// session has.
+	BlockResources []string
+	// SignAgentURL opts the browser into HTTP message-signatures identity:
+	// every outbound request carries verifiable automation-identity
+	// signature headers. The URL is where the deployment publishes its key
+	// directory.
+	SignAgentURL string
+	// SignKeySeed is the ed25519 signing seed (base64, 32 bytes). Empty
+	// means ephemeral — a keypair is generated for the browser's lifetime
+	// and the public key is reported on the browser info.
+	SignKeySeed string
+	// Persona deterministically generates a coherent device persona from
+	// any nonempty seed. Same seed, same persona; explicit fingerprint
+	// fields win over generated values.
+	Persona string
 }
 type RuntimeBrowserService struct {
 	client          *Client
@@ -168,6 +215,18 @@ func (s *RuntimeBrowserService) Open(ctx context.Context, runtimeID string, opti
 	}
 	if options.Fingerprint != nil {
 		body["fingerprint"] = options.Fingerprint
+	}
+	if len(options.BlockResources) > 0 {
+		body["block_resources"] = options.BlockResources
+	}
+	if options.SignAgentURL != "" {
+		body["sign_agent_url"] = options.SignAgentURL
+	}
+	if options.SignKeySeed != "" {
+		body["sign_key_seed"] = options.SignKeySeed
+	}
+	if options.Persona != "" {
+		body["persona"] = options.Persona
 	}
 	var out BrowserInfo
 	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/browser/open", jsonBody{body}, &out, callOptions...)
@@ -373,6 +432,17 @@ type BrowserActionOptions struct {
 	ClickCount      int
 	Text            string
 	SecretRef       string
+	// TotpSeed is an RFC 6238 seed (base32) — the time-stepped code is
+	// derived at the point of use and never appears in any response.
+	TotpSeed string
+	// IdempotencyKey dedupes retries browser-scope: a duplicate delivery
+	// returns the original outcome instead of re-executing; retried with
+	// different parameters the key fails loudly.
+	IdempotencyKey string
+	// Wait is presence-tracked — nil preserves legacy synchronous behavior;
+	// an explicit non-nil false opts into async execution whose outcome is
+	// collected through ActionStatus. Async requires an IdempotencyKey.
+	Wait            *bool
 	DelayMS         int
 	DX              int
 	DY              int
@@ -429,6 +499,15 @@ func (s *RuntimeBrowserService) act(ctx context.Context, runtimeID, browserID, v
 	}
 	if options.Paths != nil {
 		body["paths"] = options.Paths
+	}
+	if options.TotpSeed != "" {
+		body["totp_seed"] = options.TotpSeed
+	}
+	if options.IdempotencyKey != "" {
+		body["idempotency_key"] = options.IdempotencyKey
+	}
+	if options.Wait != nil {
+		body["wait"] = *options.Wait
 	}
 	var out BrowserActionResult
 	err := s.post(ctx, runtimeID, browserID, "/actions/"+url.PathEscape(verb), body, &out, callOptions...)
@@ -827,6 +906,97 @@ func (s *RuntimeBrowserService) CDPEndpoint(ctx context.Context, r, b string, po
 }
 func (s *RuntimeBrowserService) CDPEndpointStop(ctx context.Context, r, b string, options ...CallOption) error {
 	return s.post(ctx, r, b, "/cdp_endpoint/stop", nil, nil, options...)
+}
+
+// BiDiEndpoint starts a tokened WebDriver-BiDi WebSocket endpoint — the
+// attach point for BiDi-speaking drivers. Same endpoint mechanics as
+// CDPEndpoint: token-gated, loopback on the runtime. A zero token mints one
+// server-side; the returned map carries port, path, and token.
+func (s *RuntimeBrowserService) BiDiEndpoint(ctx context.Context, r, b string, port int, token string, options ...CallOption) (map[string]any, error) {
+	body := map[string]any{}
+	if port != 0 {
+		body["port"] = port
+	}
+	if token != "" {
+		body["token"] = token
+	}
+	var out map[string]any
+	err := s.post(ctx, r, b, "/bidi_endpoint", body, &out, options...)
+	return out, err
+}
+
+// BiDiEndpointStop tears down the BiDi endpoint.
+func (s *RuntimeBrowserService) BiDiEndpointStop(ctx context.Context, r, b string, options ...CallOption) error {
+	return s.post(ctx, r, b, "/bidi_endpoint/stop", nil, nil, options...)
+}
+
+// WaitControl blocks until the browser's control mode becomes the requested
+// one (shared|human|agent) — the wait half of the human-handoff loop: a
+// captcha handoff or an operator taking control pauses agent input, and this
+// call is how the driver learns the operator finished. timeoutMS 0 uses the
+// server default (120s, capped 1h); a timeout returns the live mode rather
+// than an error.
+func (s *RuntimeBrowserService) WaitControl(ctx context.Context, r, b, mode string, timeoutMS int, options ...CallOption) (map[string]any, error) {
+	body := map[string]any{"mode": mode}
+	if timeoutMS > 0 {
+		body["timeout_ms"] = timeoutMS
+	}
+	var out map[string]any
+	err := s.post(ctx, r, b, "/wait_control", body, &out, options...)
+	return out, err
+}
+
+// CaptchaSolve injects a solver-issued challenge token into the detected
+// widget — the guest half of the solve loop. Obtain the token from your
+// solver service for the sitekey/provider carried on the captcha event;
+// tokens are short-lived secrets and never appear in any response. Unknown
+// providers are refused — use the human-handoff loop instead.
+func (s *RuntimeBrowserService) CaptchaSolve(ctx context.Context, r, b, token, targetID string, options ...CallOption) (map[string]any, error) {
+	var out map[string]any
+	err := s.post(ctx, r, b, "/captcha_solve", map[string]any{"token": token, "target_id": targetID}, &out, options...)
+	return out, err
+}
+
+// ActionStatus polls or long-polls an async command handle — the companion
+// to actions run with Wait set false. waitMS 0 is a non-blocking poll;
+// otherwise the call blocks to terminal state or the deadline. The result
+// carries the same shape the action itself returns, with State
+// running|done|error.
+func (s *RuntimeBrowserService) ActionStatus(ctx context.Context, r, b, commandID string, waitMS int, options ...CallOption) (*BrowserActionResult, error) {
+	body := map[string]any{"command_id": commandID}
+	if waitMS > 0 {
+		body["wait_ms"] = waitMS
+	}
+	var out BrowserActionResult
+	err := s.post(ctx, r, b, "/action_status", body, &out, options...)
+	return &out, err
+}
+
+// FillForm fills many fields in one call — every field resolved,
+// actionability-gated, and filled sharing a single settle. Per-field
+// outcomes ride FieldResults in the result: one bad field does not block
+// the rest; a dialog interruption stops the batch honestly with partial
+// progress.
+func (s *RuntimeBrowserService) FillForm(ctx context.Context, r, b string, fields []BrowserFieldFill, o BrowserActionOptions, c ...CallOption) (*BrowserActionResult, error) {
+	body := map[string]any{"verb": "fill_form", "target_id": o.TargetID, "settle": true, "fields": fields}
+	if o.Settle != nil {
+		body["settle"] = *o.Settle
+	}
+	if o.SettleTimeoutMS > 0 {
+		body["settle_timeout_ms"] = o.SettleTimeoutMS
+	}
+	if o.TargetTimeoutMS > 0 {
+		body["target_timeout_ms"] = o.TargetTimeoutMS
+	}
+	if o.IdempotencyKey != "" {
+		body["idempotency_key"] = o.IdempotencyKey
+	}
+	if o.Wait != nil {
+		body["wait"] = *o.Wait
+	}
+	var out BrowserActionResult
+	err := s.post(ctx, r, b, "/actions/fill_form", body, &out, c...)
+	return &out, err
 }
 func (s *RuntimeBrowserService) ApprovalRequest(ctx context.Context, r, b string, params map[string]any, options ...CallOption) (map[string]any, error) {
 	var out map[string]any
