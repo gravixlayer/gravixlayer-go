@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-07
+
 ### Added
 - Browser surface completeness: `BrowserFingerprint` is now a typed struct carrying the full hardware-coherence block (`ScreenWidth`/`ScreenHeight`/`DevicePixelRatio`/`HardwareConcurrency`/`DeviceMemoryGB`/`WebGLVendor`/`WebGLRenderer`/`ColorDepth` plus the UA/geo/mobile claims), with omitempty wire semantics that are correct because a zero claim is never a valid persona. `CaptchaSolverConfig` types the solver-arming object (`KeySecretRef` required, vendor preset or explicit endpoint). Both replace the pass-through `map[string]any` fields on `BrowserOpenOptions` — a pre-1.0 breaking refinement toward typed-first-class surfaces.
 - `Download` takes `BrowserDownloadGetOptions{MetaOnly, WantChecksum}` instead of a bare bool — `WantChecksum` returns the server's SHA-256 for integrity verification.
