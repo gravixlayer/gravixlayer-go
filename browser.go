@@ -1243,6 +1243,7 @@ func (s *RuntimeBrowserService) ClearCookies(ctx context.Context, r, b, contextI
 	}
 	return s.Cookies(ctx, r, b, body, options...)
 }
+
 // BrowserRecordingOptions tunes a per-target recording start. Format is
 // "mp4" (default — the single-file archival form) or "hls" (the
 // keyframe-aligned segment package for streaming playback), fixed for the
