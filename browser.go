@@ -758,6 +758,10 @@ func (s *RuntimeBrowserService) Downloads(ctx context.Context, r, b string, list
 type BrowserDownloadResult struct {
 	Entry *BrowserDownload
 	Data  string
+	// Sha256 is the file's hex digest — present only when the fetch asked
+	// for it (BrowserDownloadGetOptions.WantChecksum) and the file was
+	// readable server-side.
+	Sha256 string
 }
 
 // BrowserDownloadGetOptions tunes a download fetch — MetaOnly returns the
@@ -787,11 +791,12 @@ func (s *RuntimeBrowserService) Download(ctx context.Context, r, b, downloadID s
 		endpoint += "?" + strings.Join(qs, "&")
 	}
 	var raw struct {
-		Entry *BrowserDownload `json:"entry"`
-		Data  string           `json:"data"`
+		Entry  *BrowserDownload `json:"entry"`
+		Data   string           `json:"data"`
+		Sha256 string           `json:"sha256"`
 	}
 	err := s.client.do(ctx, http.MethodGet, agentsService, endpoint, nil, &raw, options...)
-	return &BrowserDownloadResult{Entry: raw.Entry, Data: raw.Data}, err
+	return &BrowserDownloadResult{Entry: raw.Entry, Data: raw.Data, Sha256: raw.Sha256}, err
 }
 func (s *RuntimeBrowserService) DeleteDownload(ctx context.Context, r, b, downloadID string, deleteFile bool, options ...CallOption) (map[string]any, error) {
 	if err := validateBrowserIDs(r, b); err != nil {
@@ -1238,7 +1243,27 @@ func (s *RuntimeBrowserService) ClearCookies(ctx context.Context, r, b, contextI
 	}
 	return s.Cookies(ctx, r, b, body, options...)
 }
-func (s *RuntimeBrowserService) RecordingStart(ctx context.Context, r, b, targetID string, params map[string]any, options ...CallOption) (map[string]any, error) {
+// BrowserRecordingOptions tunes a per-target recording start. Format is
+// "mp4" (default — the single-file archival form) or "hls" (the
+// keyframe-aligned segment package for streaming playback), fixed for the
+// recording's life.
+type BrowserRecordingOptions struct {
+	Fps     int
+	Quality int
+	Format  string
+}
+
+func (s *RuntimeBrowserService) RecordingStart(ctx context.Context, r, b, targetID string, rec BrowserRecordingOptions, options ...CallOption) (map[string]any, error) {
+	params := map[string]any{}
+	if rec.Fps != 0 {
+		params["fps"] = rec.Fps
+	}
+	if rec.Quality != 0 {
+		params["quality"] = rec.Quality
+	}
+	if rec.Format != "" {
+		params["format"] = rec.Format
+	}
 	var out map[string]any
 	err := s.post(ctx, r, b, "/targets/"+url.PathEscape(targetID)+"/recording/start", params, &out, options...)
 	return out, err

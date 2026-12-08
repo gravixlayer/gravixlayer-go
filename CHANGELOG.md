@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- `RecordingStart` takes `BrowserRecordingOptions{Fps, Quality, Format}` instead of a bare params map — typed per the pre-1.0 refinement precedent, with `format` absent from the wire when unset.
+
+### Fixed
+- `BrowserDownloadResult` no longer drops the server's `sha256` — the digest is now on the result when `BrowserDownloadGetOptions.WantChecksum` is set, so callers can actually verify integrity. Previously the field was requested on the wire and silently discarded by typed parsing.
+
 ## [0.1.10] - 2026-12-08
 
 ### Added
