@@ -463,11 +463,9 @@ func (s *RuntimeServicesService) Publish(ctx context.Context, runtimeID string, 
 	if err := validatePort(port); err != nil {
 		return nil, err
 	}
-	expiry := options.ExpiresInSeconds
-	if expiry == 0 {
-		expiry = 3600
-	}
-	body := map[string]any{"port": port, "expires_in_seconds": expiry, "is_public": options.IsPublic, "rotate_token": options.RotateToken}
+	// Zero means the service never expires — the server reads absent and
+	// zero identically, so the Go zero value needs no translation.
+	body := map[string]any{"port": port, "expires_in_seconds": options.ExpiresInSeconds, "is_public": options.IsPublic, "rotate_token": options.RotateToken}
 	var out RuntimeWebService
 	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/services", jsonBody{body}, &out, callOptions...)
 	if out.ServiceURL != "" && !strings.HasSuffix(out.ServiceURL, "/") {

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `ServiceOptions.ExpiresInSeconds`: the zero value now means the service never expires instead of defaulting to one hour — matching the server contract, where absent and zero are identical. Positive values are exact seconds, uncapped.
+
 ### Changed
 - `RecordingStart` takes `BrowserRecordingOptions{Fps, Quality, Format}` instead of a bare params map — typed per the pre-1.0 refinement precedent, with `format` absent from the wire when unset.
 
