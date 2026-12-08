@@ -204,7 +204,32 @@ type BrowserOpenOptions struct {
 	// any nonempty seed. Same seed, same persona; explicit fingerprint
 	// fields win over generated values.
 	Persona string
+	// Stealth installs the automation-surface hygiene init script on
+	// every document.
+	Stealth bool
+	// AllowedDomains is a comma-separated main-frame navigation allowlist —
+	// empty means unrestricted.
+	AllowedDomains string
+	// IgnoreCertErrors accepts invalid certificates — test environments
+	// only, never production.
+	IgnoreCertErrors bool
+	// Metadata attaches operator key-value labels to the browser.
+	Metadata map[string]string
 }
+
+// RuntimeBrowserService is the semantic browser-control surface — lifecycle,
+// navigation, actions, contexts, downloads, recordings, and the
+// async-execution control plane.
+//
+// Design note — the POST .../browser/{bid}/mcp endpoint is deliberately not
+// exposed here. That route is a protocol adaptation of the browser tool
+// surface for MCP-native clients (agent runtimes speaking JSON-RPC), not a
+// capability: every one of its tools maps 1:1 onto operations this service
+// already exposes in typed, first-class form. Calling through it would give
+// SDK users strictly less — untyped JSON-RPC envelopes instead of typed
+// methods, presence semantics, and validation. SDKs model capabilities, not
+// protocol bindings. A raw passthrough for users building MCP gateways is a
+// documented deferred decision, not an oversight.
 type RuntimeBrowserService struct {
 	client          *Client
 	mu              sync.Mutex
@@ -267,6 +292,18 @@ func (s *RuntimeBrowserService) Open(ctx context.Context, runtimeID string, opti
 	}
 	if options.Persona != "" {
 		body["persona"] = options.Persona
+	}
+	if options.Stealth {
+		body["stealth"] = true
+	}
+	if options.AllowedDomains != "" {
+		body["allowed_domains"] = options.AllowedDomains
+	}
+	if options.IgnoreCertErrors {
+		body["ignore_cert_errors"] = true
+	}
+	if len(options.Metadata) > 0 {
+		body["metadata"] = options.Metadata
 	}
 	var out BrowserInfo
 	err := s.client.do(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/browser/open", jsonBody{body}, &out, callOptions...)
@@ -683,11 +720,38 @@ func (s *RuntimeBrowserService) Targets(ctx context.Context, r, b, pageURL strin
 	err := s.post(ctx, r, b, "/targets", body, &out, options...)
 	return &out, err
 }
-func (s *RuntimeBrowserService) Downloads(ctx context.Context, r, b, waitName string, timeoutMS int, options ...CallOption) ([]BrowserDownload, error) {
+
+// BrowserDownloadsOptions tunes a downloads listing — WaitName blocks until
+// that file lands (TimeoutMS bounds the wait), Filter substring-matches
+// filename/url, State selects in_progress|completed|canceled (empty = all),
+// Limit/Offset paginate (Limit 0 = all).
+type BrowserDownloadsOptions struct {
+	WaitName  string
+	TimeoutMS int
+	Filter    string
+	State     string
+	Limit     int
+	Offset    int
+}
+
+func (s *RuntimeBrowserService) Downloads(ctx context.Context, r, b string, list BrowserDownloadsOptions, options ...CallOption) ([]BrowserDownload, error) {
 	var response struct {
 		Downloads []BrowserDownload `json:"downloads"`
 	}
-	err := s.post(ctx, r, b, "/downloads", map[string]any{"wait_name": waitName, "timeout_ms": timeoutMS}, &response, options...)
+	body := map[string]any{"wait_name": list.WaitName, "timeout_ms": list.TimeoutMS}
+	if list.Filter != "" {
+		body["filter"] = list.Filter
+	}
+	if list.State != "" {
+		body["state"] = list.State
+	}
+	if list.Limit != 0 {
+		body["limit"] = list.Limit
+	}
+	if list.Offset != 0 {
+		body["offset"] = list.Offset
+	}
+	err := s.post(ctx, r, b, "/downloads", body, &response, options...)
 	return response.Downloads, err
 }
 

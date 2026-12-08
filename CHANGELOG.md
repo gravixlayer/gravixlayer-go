@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- `BrowserOpenOptions` completeness: `Stealth` (automation-surface hygiene init script on every document), `AllowedDomains` (comma-separated main-frame navigation allowlist), `IgnoreCertErrors` (test environments only), and `Metadata` (operator key-value labels) — sent only when set, so default calls are wire-identical to before.
+- `Downloads` takes `BrowserDownloadsOptions{WaitName, TimeoutMS, Filter, State, Limit, Offset}` — the server's listing controls (substring filter on filename/url, state selection, pagination). Pre-1.0 breaking refinement, following the `BrowserDownloadGetOptions` precedent: positional parameter lists do not scale.
+- Wave-2 browser surfaces now carry wire-shape test coverage: open hardening fields, downloads filters, checksum threading, captcha-solver configuration, and the async-execution control plane.
+
 ## [0.1.9] - 2026-12-07
 
 ## [0.1.8] - 2026-12-07

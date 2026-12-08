@@ -141,7 +141,7 @@ func TestBrowserPlane(t *testing.T) {
 	if x, err := b.Targets(ctx, testRuntimeID, "b", "https://x", true, ""); err != nil || len(x.Targets) != 1 {
 		t.Fatalf("targets=%+v err=%v", x, err)
 	}
-	if x, err := b.Downloads(ctx, testRuntimeID, "b", "", 0); err != nil || len(x) != 1 {
+	if x, err := b.Downloads(ctx, testRuntimeID, "b", BrowserDownloadsOptions{}); err != nil || len(x) != 1 {
 		t.Fatalf("downloads=%+v err=%v", x, err)
 	}
 	if x, err := b.Download(ctx, testRuntimeID, "b", "d", BrowserDownloadGetOptions{MetaOnly: true}); err != nil || x.Data != "eA==" {
