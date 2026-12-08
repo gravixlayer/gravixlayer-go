@@ -201,7 +201,7 @@ func TestBrowserPlane(t *testing.T) {
 		"approvalresolve": func() error { _, e := b.ApprovalResolve(ctx, testRuntimeID, "b", "x", true); return e },
 		"content":         func() error { _, e := b.Content(ctx, testRuntimeID, "b", "t"); return e },
 		"cookies":         func() error { _, e := b.Cookies(ctx, testRuntimeID, "b", map[string]any{"op": "list"}); return e },
-		"recstart":        func() error { _, e := b.RecordingStart(ctx, testRuntimeID, "b", "t", nil); return e },
+		"recstart":        func() error { _, e := b.RecordingStart(ctx, testRuntimeID, "b", "t", BrowserRecordingOptions{}); return e },
 		"recstop":         func() error { _, e := b.RecordingStop(ctx, testRuntimeID, "b", "t"); return e },
 		"recexport":       func() error { _, e := b.RecordingExport(ctx, testRuntimeID, "b", nil); return e },
 		"profileexport":   func() error { _, e := b.ProfileExport(ctx, testRuntimeID, "b", nil); return e },

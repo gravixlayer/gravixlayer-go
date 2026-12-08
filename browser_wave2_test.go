@@ -189,5 +189,43 @@ func TestBrowserWave2WireShape(t *testing.T) {
 		if out == nil || query == "" || !strings.Contains(query, "want_checksum=true") {
 			t.Fatalf("query=%q", query)
 		}
+		// The digest must survive typed parsing — integrity verification is
+		// the entire point of asking for it.
+		if out.Sha256 != "abc" {
+			t.Fatalf("sha256=%q", out.Sha256)
+		}
+	})
+
+	t.Run("recording start threads format and omits it when unset", func(t *testing.T) {
+		// captureBody merges keys across requests, so the unset case needs
+		// its own server — presence and absence each get a clean capture.
+		t.Run("present", func(t *testing.T) {
+			srv, body := captureBody(t, map[string]any{"recording_id": "trec-1", "path": "/x", "started": true})
+			defer srv.Close()
+			c, err := NewClient(WithBaseURL(srv.URL), WithAPIKey("k"), WithRequestZeroRetry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Runtime.Browser.RecordingStart(ctx, testRuntimeID, "b", "t", BrowserRecordingOptions{Fps: 15, Format: "hls"}); err != nil {
+				t.Fatal(err)
+			}
+			if (*body)["format"] != "hls" || (*body)["fps"] != float64(15) {
+				t.Fatalf("body: %v", *body)
+			}
+		})
+		t.Run("absent", func(t *testing.T) {
+			srv, body := captureBody(t, map[string]any{"recording_id": "trec-1", "path": "/x", "started": true})
+			defer srv.Close()
+			c, err := NewClient(WithBaseURL(srv.URL), WithAPIKey("k"), WithRequestZeroRetry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Runtime.Browser.RecordingStart(ctx, testRuntimeID, "b", "t", BrowserRecordingOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, present := (*body)["format"]; present {
+				t.Fatalf("format must be absent when unset: %v", *body)
+			}
+		})
 	})
 }
