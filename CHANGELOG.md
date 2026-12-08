@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Runtime file upload is now adaptive: the serial first range doubles as a throughput measurement — fast paths continue serially at wire speed while slow measured paths fan out parallel writers over connection-isolated transports, escaping HTTP/2 single-connection serialization.
+- `AnthropicComputerDriver` / `OpenAIComputerDriver` (`computer_use.go`) — computer-use drivers adapting model-native tool schemas onto the display surface: `MapAnthropicAction` / `MapOpenAIAction` pure mapping, `Tool()` provider schemas in capture geometry, `Execute` one `Act` round trip per step with `coordinate_space: "screenshot"` inverse-mapping.
+- Recording archives: `ArchiveRecording` copies a recording's artifacts into durable platform storage; `RecordingArchives` lists the account inventory; `ArchiveVideo` / `ArchiveTrajectory` download artifacts after the runtime is destroyed.
+- `Type` documents `secret_ref` — pass empty text with `params["secret_ref"]` and the secret resolves server-side.
 
 ## [0.1.12] - 2026-12-08
 

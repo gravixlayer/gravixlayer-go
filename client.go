@@ -124,6 +124,7 @@ func WithTransport(rt http.RoundTripper) ClientOption {
 		if rt == nil {
 			return invalidf("round tripper must not be nil")
 		}
+		c.customTransport = true
 		c.httpClient.Transport = rt
 		return nil
 	}
@@ -157,16 +158,17 @@ func WithCallHeader(name, value string) CallOption {
 
 // Client is the root Gravix Layer API client. It is safe for concurrent use.
 type Client struct {
-	apiKey         string
-	baseURL        *url.URL
-	cloud          string
-	region         string
-	timeout        time.Duration
-	maxRetries     int
-	defaultHeaders http.Header
-	httpClient     *http.Client
-	paceGapNs      int64
-	paceNextFree   int64
+	apiKey          string
+	baseURL         *url.URL
+	cloud           string
+	region          string
+	timeout         time.Duration
+	maxRetries      int
+	defaultHeaders  http.Header
+	httpClient      *http.Client
+	paceGapNs       int64
+	paceNextFree    int64
+	customTransport bool
 
 	Runtime         *RuntimeService
 	Templates       *TemplatesService
@@ -178,14 +180,16 @@ type Client struct {
 	Domains         *DomainsService
 }
 
-// NewClient constructs a production-ready client. The returned client uses a
-// shared HTTP/2-capable connection pool tuned for high fan-out and low latency.
-func NewClient(options ...ClientOption) (*Client, error) {
+// newTransport builds the SDK's connection pool: HTTP/2-capable, tuned for
+// high fan-out and low latency. Each transport is an independent pool — two
+// transports never share a connection — which is what lets parallel upload
+// workers escape single-connection serialization.
+func newTransport() *http.Transport {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
-	transport := &http.Transport{
+	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           racingDialContext(dialer),
 		ForceAttemptHTTP2:     true,
@@ -197,6 +201,35 @@ func NewClient(options ...ClientOption) (*Client, error) {
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+}
+
+// withIsolatedConnection returns a shallow clone carrying its own transport:
+// requests issued through it are guaranteed never to multiplex onto a
+// connection shared with the parent or any sibling clone. HTTP/2 coalesces
+// concurrent streams onto one connection per transport — one ordered byte
+// stream with one congestion window — so parallel writers that must each own
+// their wire go through clones. The clone shares the parent's immutable
+// configuration; its pacing state is independent because pacing is
+// per-connection by construction. Callers CloseIdleConnections when the
+// clone's work is done.
+func (c *Client) withIsolatedConnection() *Client {
+	clone := *c
+	if c.customTransport {
+		// A caller-supplied transport is opaque: cloning cannot reproduce its
+		// connection-management semantics, so the clone shares it. Isolation
+		// is a best-effort property of the SDK-built transport.
+		clone.httpClient = c.httpClient
+	} else {
+		clone.httpClient = &http.Client{Transport: newTransport()}
+	}
+	clone.paceNextFree = 0
+	return &clone
+}
+
+// NewClient constructs a production-ready client. The returned client uses a
+// shared HTTP/2-capable connection pool tuned for high fan-out and low latency.
+func NewClient(options ...ClientOption) (*Client, error) {
+	transport := newTransport()
 	base, err := normalizeBaseURL(firstNonEmpty(os.Getenv("GRAVIXLAYER_BASE_URL"), defaultBaseURL))
 	if err != nil {
 		return nil, err

@@ -89,6 +89,10 @@ func (s *RuntimeDisplayService) Move(ctx context.Context, runtimeID string, x, y
 func (s *RuntimeDisplayService) Scroll(ctx context.Context, runtimeID string, dx, dy int, options ...CallOption) error {
 	return s.call(ctx, runtimeID, "/mouse/scroll", map[string]any{"dx": dx, "dy": dy}, nil, options...)
 }
+// Type types text at the current focus. A secret may be typed instead by
+// passing an empty text and params["secret_ref"] — the secret resolves
+// server-side against the runtime's attached secrets and the value never
+// crosses the client or appears in any recording.
 func (s *RuntimeDisplayService) Type(ctx context.Context, runtimeID, text string, params map[string]any, options ...CallOption) error {
 	body := map[string]any{"text": text}
 	for k, v := range params {
@@ -261,6 +265,33 @@ func (s *RuntimeDisplayService) RecordTrajectory(ctx context.Context, runtimeID,
 		return nil, err
 	}
 	return s.client.doBytes(ctx, http.MethodGet, agentsService, "runtime/"+runtimeID+"/display/recordings/"+url.PathEscape(recordingID)+"/trajectory", nil, options...)
+}
+
+// ArchiveRecording copies the recording's artifacts into durable platform
+// storage — audit evidence that survives the runtime.
+func (s *RuntimeDisplayService) ArchiveRecording(ctx context.Context, runtimeID, recordingID string, options ...CallOption) (map[string]any, error) {
+	var out map[string]any
+	err := s.call(ctx, runtimeID, "/recordings/"+url.PathEscape(recordingID)+"/archive", map[string]any{}, &out, options...)
+	return out, err
+}
+
+// RecordingArchives lists the account's recording archive inventory, newest
+// first. Archives outlive the runtimes that produced them.
+func (s *RuntimeDisplayService) RecordingArchives(ctx context.Context, options ...CallOption) (map[string]any, error) {
+	var out map[string]any
+	err := s.client.do(ctx, http.MethodGet, agentsService, "recordings", nil, &out, options...)
+	return out, err
+}
+
+// ArchiveVideo downloads an archived recording's MP4 bytes — retrievable
+// after the runtime is destroyed.
+func (s *RuntimeDisplayService) ArchiveVideo(ctx context.Context, archiveID string, options ...CallOption) ([]byte, error) {
+	return s.client.doBytes(ctx, http.MethodGet, agentsService, "recordings/"+url.PathEscape(archiveID)+"/video", nil, options...)
+}
+
+// ArchiveTrajectory downloads an archived recording's event trajectory (ndjson).
+func (s *RuntimeDisplayService) ArchiveTrajectory(ctx context.Context, archiveID string, options ...CallOption) ([]byte, error) {
+	return s.client.doBytes(ctx, http.MethodGet, agentsService, "recordings/"+url.PathEscape(archiveID)+"/trajectory", nil, options...)
 }
 
 // PointerOptions controls coordinate space and keyboard modifiers for display input.

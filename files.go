@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -25,6 +26,13 @@ const (
 	uploadParallelMinBytes = 16 * 1024 * 1024
 	// Bounded writer count — measured aggregate throughput plateaus here.
 	uploadParallelStreams = 4
+	// uploadParallelCeilingBytesPerSec is the measured aggregate ceiling of
+	// parallel positioned writes to one file: the write path serializes
+	// same-file streams, so parallel ranges saturate near this rate no matter
+	// how many connections fan out. When a single stream already measures at
+	// or above it, serial continuation is strictly faster and parallelism
+	// would only multiply round-trip overhead.
+	uploadParallelCeilingBytesPerSec = 24 * 1024 * 1024
 	// downloadParallelStreams is the range fan-out width for whole-file
 	// reads — the point past which measured aggregate throughput plateaus.
 	downloadParallelStreams = 4
@@ -259,17 +267,20 @@ func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, d
 	chunks := max(1, (len(data)+uploadChunkBytes-1)/uploadChunkBytes)
 	var result *WriteResult
 	var resultMu sync.Mutex
-	writePart := func(part []byte, q url.Values) error {
-		dataOut, err := s.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/upload?"+q.Encode(), rawBody{contentType: "application/octet-stream", body: part}, callOptions...)
-		if err != nil {
-			return err
+	makeWritePart := func(svc *RuntimeFilesService) func(part []byte, q url.Values) error {
+		return func(part []byte, q url.Values) error {
+			dataOut, err := svc.client.doBytes(ctx, http.MethodPost, agentsService, "runtime/"+runtimeID+"/upload?"+q.Encode(), rawBody{contentType: "application/octet-stream", body: part}, callOptions...)
+			if err != nil {
+				return err
+			}
+			parsed := parseFirstUploadedFile(dataOut, p, name, int64(len(data)))
+			resultMu.Lock()
+			result = parsed
+			resultMu.Unlock()
+			return nil
 		}
-		parsed := parseFirstUploadedFile(dataOut, p, name, int64(len(data)))
-		resultMu.Lock()
-		result = parsed
-		resultMu.Unlock()
-		return nil
 	}
+	writePart := makeWritePart(s)
 
 	// Large whole-file uploads write disjoint absolute ranges in parallel:
 	// the first range lands serially so no writer races the file's creation,
@@ -297,50 +308,91 @@ func (s *RuntimeFilesService) Upload(ctx context.Context, runtimeID, p string, d
 			end := min(len(data), (index+1)*rangeBytes)
 			return data[index*rangeBytes : end]
 		}
-		if err := writePart(partAt(0), rangeQuery(0)); err != nil {
+		// The first range lands serially — no writer races the file's
+		// creation — and its timing is the measurement the rest of the
+		// strategy is built on. Two facts bound the decision, both measured
+		// against the production write path: parallel streams to one file
+		// serialize server-side near uploadParallelCeilingBytesPerSec, and
+		// HTTP/2 coalesces concurrent streams onto a single connection — one
+		// ordered byte stream — unless each writer owns its transport. So
+		// parallelism pays exactly when the wire, not the platform, is the
+		// constraint: a slow measured first range (a high-RTT or shaped path)
+		// multiplies out across isolated connections up to the ceiling; a
+		// fast one is already at wire speed, where extra writers only add
+		// round trips against the same-file ceiling.
+		first := partAt(0)
+		started := time.Now()
+		if err := writePart(first, rangeQuery(0)); err != nil {
 			return nil, err
 		}
-		var firstErr error
-		var errMu sync.Mutex
-		var wg sync.WaitGroup
-		next := make(chan int)
-		workers := min(uploadParallelStreams, ranges-1)
-		wg.Add(workers)
-		for w := 0; w < workers; w++ {
-			go func() {
-				defer wg.Done()
-				for index := range next {
-					if err := writePart(partAt(index), rangeQuery(index)); err != nil {
-						errMu.Lock()
-						if firstErr == nil {
-							firstErr = err
-						}
-						errMu.Unlock()
-					}
+		perStream := float64(len(first)) / time.Since(started).Seconds()
+		serial := perStream >= uploadParallelCeilingBytesPerSec || ranges == 1
+		if serial {
+			for index := 1; index < ranges; index++ {
+				if err := writePart(partAt(index), rangeQuery(index)); err != nil {
+					return nil, err
 				}
-			}()
-		}
-	feed:
-		for index := 1; index < ranges; index++ {
-			errMu.Lock()
-			failed := firstErr != nil
-			errMu.Unlock()
-			if failed {
-				break
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 			}
-			select {
-			case next <- index:
-			case <-ctx.Done():
-				break feed
+		} else {
+			var firstErr error
+			var errMu sync.Mutex
+			var wg sync.WaitGroup
+			next := make(chan int)
+			workers := min(uploadParallelStreams, ranges-1)
+			iso := make([]*RuntimeFilesService, workers)
+			for w := 0; w < workers; w++ {
+				iso[w] = &RuntimeFilesService{client: s.client.withIsolatedConnection()}
 			}
-		}
-		close(next)
-		wg.Wait()
-		if firstErr != nil {
-			return nil, firstErr
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
+			// Clones built on the SDK's own transport own their pools and
+			// are retired here; a caller-supplied custom transport is shared
+			// with the parent — never close another owner's connections.
+			if !s.client.customTransport {
+				defer func() {
+					for w := 0; w < workers; w++ {
+						iso[w].client.httpClient.CloseIdleConnections()
+					}
+				}()
+			}
+			wg.Add(workers)
+			for w := 0; w < workers; w++ {
+				go func(w int) {
+					defer wg.Done()
+					for index := range next {
+						if err := makeWritePart(iso[w])(partAt(index), rangeQuery(index)); err != nil {
+							errMu.Lock()
+							if firstErr == nil {
+								firstErr = err
+							}
+							errMu.Unlock()
+						}
+					}
+				}(w)
+			}
+		feed:
+			for index := 1; index < ranges; index++ {
+				errMu.Lock()
+				failed := firstErr != nil
+				errMu.Unlock()
+				if failed {
+					break
+				}
+				select {
+				case next <- index:
+				case <-ctx.Done():
+					break feed
+				}
+			}
+			close(next)
+			wg.Wait()
+			if firstErr != nil {
+				return nil, firstErr
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 		if result == nil {
 			result = &WriteResult{Path: p, Name: name, Type: "file", Size: int64(len(data))}
