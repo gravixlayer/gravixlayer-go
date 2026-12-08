@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-08
+
 - `ServiceOptions.ExpiresInSeconds`: the zero value now means the service never expires instead of defaulting to one hour — matching the server contract, where absent and zero are identical. Positive values are exact seconds, uncapped.
 
 ### Changed
