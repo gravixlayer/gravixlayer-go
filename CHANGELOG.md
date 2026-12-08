@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-08
+
 ### Added
 - `BrowserOpenOptions` completeness: `Stealth` (automation-surface hygiene init script on every document), `AllowedDomains` (comma-separated main-frame navigation allowlist), `IgnoreCertErrors` (test environments only), and `Metadata` (operator key-value labels) — sent only when set, so default calls are wire-identical to before.
 - `Downloads` takes `BrowserDownloadsOptions{WaitName, TimeoutMS, Filter, State, Limit, Offset}` — the server's listing controls (substring filter on filename/url, state selection, pagination). Pre-1.0 breaking refinement, following the `BrowserDownloadGetOptions` precedent: positional parameter lists do not scale.
