@@ -2,8 +2,11 @@ package gravixlayer
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 )
 
 type RuntimeDisplayService struct{ client *Client }
@@ -89,6 +92,7 @@ func (s *RuntimeDisplayService) Move(ctx context.Context, runtimeID string, x, y
 func (s *RuntimeDisplayService) Scroll(ctx context.Context, runtimeID string, dx, dy int, options ...CallOption) error {
 	return s.call(ctx, runtimeID, "/mouse/scroll", map[string]any{"dx": dx, "dy": dy}, nil, options...)
 }
+
 // Type types text at the current focus. A secret may be typed instead by
 // passing an empty text and params["secret_ref"] — the secret resolves
 // server-side against the runtime's attached secrets and the value never
@@ -292,6 +296,84 @@ func (s *RuntimeDisplayService) ArchiveVideo(ctx context.Context, archiveID stri
 // ArchiveTrajectory downloads an archived recording's event trajectory (ndjson).
 func (s *RuntimeDisplayService) ArchiveTrajectory(ctx context.Context, archiveID string, options ...CallOption) ([]byte, error) {
 	return s.client.doBytes(ctx, http.MethodGet, agentsService, "recordings/"+url.PathEscape(archiveID)+"/trajectory", nil, options...)
+}
+
+// copyBufferSize is one streaming-write unit for artifact downloads. 1 MiB
+// amortizes read/write syscalls three orders of magnitude below the
+// per-transport-frame default without meaningfully buffering: at line rate a
+// megabyte is microseconds of wire time.
+const copyBufferSize = 1024 * 1024
+
+// streamArtifactToFile writes an artifact response body to disk in constant
+// memory. Artifacts run to multiple gigabytes at the encoder's bitrate
+// ceiling over the recording duration cap — buffering whole would let a
+// single download OOM the client process. A failed stream removes the
+// partial file: an incomplete artifact must never masquerade as a finished
+// download. The response body is always closed.
+func streamArtifactToFile(resp *http.Response, path string) error {
+	defer resp.Body.Close()
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.CopyBuffer(f, resp.Body, make([]byte, copyBufferSize))
+	closeErr := f.Close()
+	if copyErr != nil {
+		_ = os.Remove(path)
+		return connectionError(copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return connectionError(closeErr)
+	}
+	return nil
+}
+
+// downloadArtifact streams one artifact endpoint to a local file — the
+// shared implementation the four download methods forward to.
+func (s *RuntimeDisplayService) downloadArtifact(ctx context.Context, path, local string, options ...CallOption) error {
+	resp, err := s.client.stream(ctx, http.MethodGet, agentsService, path, nil, options...)
+	if err != nil {
+		return err
+	}
+	return streamArtifactToFile(resp, local)
+}
+
+// DownloadRecordVideo streams the recording's MP4 to a local file in
+// constant memory — prefer over RecordVideo for anything but small clips.
+// Parent directories are created; a failed download removes the partial file.
+func (s *RuntimeDisplayService) DownloadRecordVideo(ctx context.Context, runtimeID, recordingID, local string, options ...CallOption) error {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return err
+	}
+	return s.downloadArtifact(ctx, "runtime/"+runtimeID+"/display/recordings/"+url.PathEscape(recordingID)+"/video", local, options...)
+}
+
+// DownloadRecordTrajectory streams the recording's event trajectory (ndjson)
+// to a local file — same constant-memory and partial-file semantics as
+// DownloadRecordVideo.
+func (s *RuntimeDisplayService) DownloadRecordTrajectory(ctx context.Context, runtimeID, recordingID, local string, options ...CallOption) error {
+	if err := validateRuntimeID(runtimeID); err != nil {
+		return err
+	}
+	return s.downloadArtifact(ctx, "runtime/"+runtimeID+"/display/recordings/"+url.PathEscape(recordingID)+"/trajectory", local, options...)
+}
+
+// DownloadArchiveVideo streams an archived recording's MP4 to a local file
+// in constant memory — retrievable after the runtime is destroyed.
+func (s *RuntimeDisplayService) DownloadArchiveVideo(ctx context.Context, archiveID, local string, options ...CallOption) error {
+	return s.downloadArtifact(ctx, "recordings/"+url.PathEscape(archiveID)+"/video", local, options...)
+}
+
+// DownloadArchiveTrajectory streams an archived recording's event trajectory
+// (ndjson) to a local file — same semantics as DownloadArchiveVideo.
+func (s *RuntimeDisplayService) DownloadArchiveTrajectory(ctx context.Context, archiveID, local string, options ...CallOption) error {
+	return s.downloadArtifact(ctx, "recordings/"+url.PathEscape(archiveID)+"/trajectory", local, options...)
 }
 
 // PointerOptions controls coordinate space and keyboard modifiers for display input.

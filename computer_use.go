@@ -189,11 +189,10 @@ func MapAnthropicAction(input map[string]any) ([]map[string]any, error) {
 		return []map[string]any{inputAction("type", nil, map[string]any{"text": strOf(input["text"])}, 0)}, nil
 	case "key":
 		keys := SplitChord(strOf(input["text"]))
-		last := ""
-		if len(keys) > 0 {
-			last = keys[len(keys)-1]
+		if len(keys) == 1 {
+			return []map[string]any{inputAction("press", nil, map[string]any{"key": keys[0]}, 0)}, nil
 		}
-		return []map[string]any{inputAction("key", nil, map[string]any{"keys": keys, "key": last}, 0)}, nil
+		return []map[string]any{inputAction("hotkey", nil, map[string]any{"keys": keys}, 0)}, nil
 	case "scroll":
 		amount := intOf(input["scroll_amount"])
 		if amount == 0 {
@@ -313,15 +312,14 @@ func MapOpenAIAction(act map[string]any) ([]map[string]any, error) {
 				keys = append(keys, fmt.Sprint(k))
 			}
 		}
+		if len(keys) == 1 {
+			return []map[string]any{inputAction("press", nil, map[string]any{"key": keys[0]}, 0)}, nil
+		}
 		keylist := make([]any, len(keys))
 		for i, k := range keys {
 			keylist[i] = k
 		}
-		last := ""
-		if len(keys) > 0 {
-			last = keys[len(keys)-1]
-		}
-		return []map[string]any{inputAction("key", nil, map[string]any{"keys": keylist, "key": last}, 0)}, nil
+		return []map[string]any{inputAction("hotkey", nil, map[string]any{"keys": keylist}, 0)}, nil
 	case "drag":
 		path, _ := act["path"].([]any)
 		if len(path) == 0 {

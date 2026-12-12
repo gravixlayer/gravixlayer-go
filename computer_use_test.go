@@ -170,9 +170,15 @@ func TestMapOpenAIActionShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := out[0]["key"].(map[string]any)
-	if key["key"] != "l" {
-		t.Fatalf("keypress = %v", key)
+	if out[0]["kind"] != "hotkey" {
+		t.Fatalf("multi-key keypress must map to hotkey, got %v", out[0]["kind"])
+	}
+	out, err = MapOpenAIAction(map[string]any{"type": "keypress", "keys": []any{"Return"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0]["kind"] != "press" {
+		t.Fatalf("single-key keypress must map to press, got %v", out[0]["kind"])
 	}
 	if _, err := MapOpenAIAction(map[string]any{"type": "teleport"}); err == nil {
 		t.Fatal("unknown types must error")

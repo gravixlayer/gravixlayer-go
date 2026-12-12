@@ -6,6 +6,7 @@
 - `AnthropicComputerDriver` / `OpenAIComputerDriver` (`computer_use.go`) — computer-use drivers adapting model-native tool schemas onto the display surface: `MapAnthropicAction` / `MapOpenAIAction` pure mapping, `Tool()` provider schemas in capture geometry, `Execute` one `Act` round trip per step with `coordinate_space: "screenshot"` inverse-mapping.
 - Recording archives: `ArchiveRecording` copies a recording's artifacts into durable platform storage; `RecordingArchives` lists the account inventory; `ArchiveVideo` / `ArchiveTrajectory` download artifacts after the runtime is destroyed.
 - `Type` documents `secret_ref` — pass empty text with `params["secret_ref"]` and the secret resolves server-side.
+- Streaming artifact downloads: `DownloadRecordVideo` / `DownloadRecordTrajectory` / `DownloadArchiveVideo` / `DownloadArchiveTrajectory` write to a local file in constant memory — artifacts run to multiple gigabytes at the encoder's bitrate ceiling over the recording duration cap, so prefer these over the bytes-returning variants for anything but small clips. Parent directories are created; a failed download removes the partial file rather than leaving an incomplete artifact masquerading as complete.
 
 ## [0.1.12] - 2026-12-08
 
