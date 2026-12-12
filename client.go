@@ -32,7 +32,7 @@ const (
 )
 
 // Version is the semantic version of this module.
-const Version = "0.1.13"
+const Version = "0.1.14"
 
 var successStatus = map[int]struct{}{200: {}, 201: {}, 202: {}, 204: {}, 207: {}}
 var retryableStatus = map[int]struct{}{429: {}, 502: {}, 503: {}, 504: {}}
