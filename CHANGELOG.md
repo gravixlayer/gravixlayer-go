@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.1.13] - 2026-12-12
 ### Added
 - Runtime file upload parallel ranges now run over connection-isolated transports: HTTP/2 coalesces concurrent streams onto a single connection per pool — one ordered byte stream — so disjoint-range writers each own their wire. The client encodes no assumption about server throughput; how far disjoint-range parallelism scales is the platform's property to answer.
 - `AnthropicComputerDriver` / `OpenAIComputerDriver` (`computer_use.go`) — computer-use drivers adapting model-native tool schemas onto the display surface: `MapAnthropicAction` / `MapOpenAIAction` pure mapping, `Tool()` provider schemas in capture geometry, `Execute` one `Act` round trip per step with `coordinate_space: "screenshot"` inverse-mapping.
