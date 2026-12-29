@@ -103,16 +103,20 @@ type CreateRuntimeOptions struct {
 func (o *CreateRuntimeOptions) body(defaultCloud, defaultRegion string) (map[string]any, error) {
 	cloud := firstNonEmpty(o.Cloud, defaultCloud)
 	region := firstNonEmpty(o.Region, defaultRegion)
-	if cloud == "" {
-		return nil, invalidf("cloud is required")
-	}
-	if region == "" {
-		return nil, invalidf("region is required")
-	}
 	if o.Snapshot != "" && o.Template != "" && o.Template != "base-small" {
 		return nil, invalidf("template and snapshot are mutually exclusive")
 	}
-	body := map[string]any{"cloud": cloud, "region": region}
+	body := map[string]any{}
+	// Cloud and region share one contract: carried only when the caller
+	// chose one — the endpoint and the body then agree by construction.
+	// Unset, the server resolves the platform default placement: the default
+	// lives in one place and the client never hardcodes it.
+	if cloud != "" {
+		body["cloud"] = cloud
+	}
+	if region != "" {
+		body["region"] = region
+	}
 	if o.Snapshot != "" {
 		body["snapshot"] = o.Snapshot
 	} else {

@@ -49,6 +49,29 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
+// Region is the owning region when the server names one — the `region`
+// field of the error envelope, present on wrong-region rejections so the
+// caller sees exactly which region to configure. Empty otherwise.
+func (e *Error) Region() string { return envelopeField(e, "region") }
+
+// APIBase is the endpoint that serves the object — the `api_base` field of
+// the error envelope on wrong-region rejections. Empty otherwise.
+func (e *Error) APIBase() string { return envelopeField(e, "api_base") }
+
+func envelopeField(e *Error, key string) string {
+	if e == nil {
+		return ""
+	}
+	obj, ok := e.Body.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if s, ok := obj[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
 // IsKind reports whether err is an SDK error of kind.
 func IsKind(err error, kind ErrorKind) bool {
 	var apiErr *Error

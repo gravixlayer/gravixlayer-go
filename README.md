@@ -21,7 +21,7 @@ The client reads these environment variables by default:
 | `GRAVIXLAYER_API_KEY` | API key | required unless `WithAPIKey` is supplied |
 | `GRAVIXLAYER_BASE_URL` | API base URL | `https://api.gravixlayer.ai` |
 | `GRAVIXLAYER_CLOUD` | default cloud | `gravix` |
-| `GRAVIXLAYER_REGION` | default region | `us-central-1` |
+| `GRAVIXLAYER_REGION` | pin a region — unset means automatic placement | unset |
 
 ```go
 client, err := gravixlayer.NewClient(
@@ -36,6 +36,8 @@ defer client.Close()
 ```
 
 Plaintext HTTP base URLs are accepted only for loopback development endpoints. Authentication headers are never attached to cross-origin absolute URLs.
+
+Placement is automatic unless a region is pinned with `WithRegion` or `GRAVIXLAYER_REGION` — the client then targets that region's endpoint, so transport and placement can never disagree. Wrong-region rejections surface verbatim: `err.Region()` and `err.APIBase()` on `*gravixlayer.Error` carry the endpoint that owns the object, and nothing is retried or re-sent.
 
 ## Quick start
 

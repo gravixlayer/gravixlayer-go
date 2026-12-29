@@ -189,8 +189,13 @@ func TestTemplateSnapshotParityWire(t *testing.T) {
 		switch {
 		case path == "/v1/agents/template/build":
 			body := decodeBody(t, r)
-			if body["cloud"] != "gravix" || body["region"] != "us-central-1" {
-				t.Errorf("placement body=%v", body)
+			// The test client chose neither dimension — the body carries
+			// neither; placement resolves server-side.
+			if _, ok := body["cloud"]; ok {
+				t.Errorf("placementless client carried cloud: %v", body)
+			}
+			if _, ok := body["region"]; ok {
+				t.Errorf("regionless client carried region: %v", body)
 			}
 			writeJSON(t, w, 200, map[string]any{"build_id": "b", "template_id": "t", "status": "pending", "message": "queued"})
 		case strings.HasSuffix(path, "/status"):

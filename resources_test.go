@@ -14,8 +14,16 @@ func runtimeMock(t *testing.T) http.HandlerFunc {
 		body := decodeBody(t, r)
 		switch {
 		case path == "/v1/agents/runtime" && r.Method == http.MethodPost:
-			if body["cloud"] != "gravix" || body["region"] != "us-central-1" || body["template"] != "base-small" {
+			// The test client chose neither dimension — the body carries
+			// neither; the server resolves the platform default.
+			if body["template"] != "base-small" {
 				t.Errorf("create body=%v", body)
+			}
+			if _, ok := body["cloud"]; ok {
+				t.Errorf("cloudless client carried cloud: %v", body)
+			}
+			if _, ok := body["region"]; ok {
+				t.Errorf("regionless client carried region: %v", body)
 			}
 			writeJSON(t, w, 200, map[string]any{"id": testRuntimeID, "status": "running", "compute_provider": "gravix", "compute_region": "us-central-1", "tags": map[string]any{"a": "b"}})
 		case path == "/v1/agents/runtime" && r.Method == http.MethodGet:

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Wrong-region errors expose their correction contract: `region` and `api_base`/`apiBase` are readable on the SDK error type whenever the server names them, so a misconfigured client sees exactly which endpoint to use. No automatic repin or retry — the error tells the truth once and the user fixes the configuration once.
+- Region-aware endpoint selection: passing `WithRegion` now derives the endpoint — `https://api.<region>.gravixlayer.ai` — so transport and placement always agree, and creates in that client carry the region. An explicit `WithBaseURL` still wins for custom deployments. Region names are validated on the derivation path, where the name interpolates into the endpoint authority.
+- Regionless clients no longer hardcode a placement default: `NewClient()` keeps the well-known endpoint and create bodies omit `region` entirely, so the server resolves the platform default — the default lives in one place and can never drift client-side. A missing region is no longer a client-side error; it never needed to be.
+- Cloud now follows the identical contract as region: `NewClient()` no longer defaults cloud to `"gravix"` — runtime and template create bodies omit `cloud` entirely when none was chosen, so the server resolves the platform default placement (empty cloud means the platform's own cloud today) in exactly one place. A missing cloud is no longer a client-side error for the same reason a missing region is not one. Passing `WithCloud` or `GRAVIXLAYER_CLOUD` explicitly is carried into bodies exactly as before. Behavior only changes for callers who relied on the implicit cloud pin, and explicit-cloud callers are byte-identical.
+
+
 ## [0.1.14] - 2026-12-12
 
 ## [0.1.13] - 2026-12-12

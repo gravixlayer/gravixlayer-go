@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +24,6 @@ import (
 
 const (
 	defaultBaseURL  = "https://api.gravixlayer.ai"
-	defaultCloud    = "gravix"
-	defaultRegion   = "us-central-1"
 	defaultTimeout  = 60 * time.Second
 	defaultRetries  = 3
 	maxRetryAfter   = 60 * time.Second
@@ -33,6 +32,12 @@ const (
 
 // Version is the semantic version of this module.
 const Version = "0.1.14"
+
+// Region names are lowercase hyphenated segments in every cloud naming
+// scheme the platform uses; the shape is enforced only on the derivation
+// path, where the name interpolates into the endpoint authority. Custom
+// deployments with an explicit base URL bypass derivation entirely.
+var regionShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 var successStatus = map[int]struct{}{200: {}, 201: {}, 202: {}, 204: {}, 207: {}}
 var retryableStatus = map[int]struct{}{429: {}, 502: {}, 503: {}, 504: {}}
@@ -68,11 +73,14 @@ func WithBaseURL(rawurl string) ClientOption {
 			return err
 		}
 		c.baseURL = u
+		c.baseURLExplicit = true
 		return nil
 	}
 }
 
-// WithCloud sets the default cloud used by runtime creation.
+// WithCloud sets the cloud used by runtime creation. Unset, creates carry
+// none and the server resolves the platform default placement — the same
+// contract region follows.
 func WithCloud(cloud string) ClientOption {
 	return func(c *Client) error { c.cloud = strings.TrimSpace(cloud); return nil }
 }
@@ -160,6 +168,7 @@ func WithCallHeader(name, value string) CallOption {
 type Client struct {
 	apiKey          string
 	baseURL         *url.URL
+	baseURLExplicit bool
 	cloud           string
 	region          string
 	timeout         time.Duration
@@ -247,15 +256,16 @@ func NewClient(options ...ClientOption) (*Client, error) {
 		}
 	}
 	c := &Client{
-		apiKey:         strings.TrimSpace(os.Getenv("GRAVIXLAYER_API_KEY")),
-		baseURL:        base,
-		cloud:          firstNonEmpty(os.Getenv("GRAVIXLAYER_CLOUD"), defaultCloud),
-		region:         firstNonEmpty(os.Getenv("GRAVIXLAYER_REGION"), defaultRegion),
-		timeout:        defaultTimeout,
-		maxRetries:     defaultRetries,
-		defaultHeaders: make(http.Header),
-		httpClient:     &http.Client{Transport: transport},
-		paceGapNs:      paceGapNs,
+		apiKey:          strings.TrimSpace(os.Getenv("GRAVIXLAYER_API_KEY")),
+		baseURL:         base,
+		baseURLExplicit: strings.TrimSpace(os.Getenv("GRAVIXLAYER_BASE_URL")) != "",
+		cloud:           strings.TrimSpace(os.Getenv("GRAVIXLAYER_CLOUD")),
+		region:          strings.TrimSpace(os.Getenv("GRAVIXLAYER_REGION")),
+		timeout:         defaultTimeout,
+		maxRetries:      defaultRetries,
+		defaultHeaders:  make(http.Header),
+		httpClient:      &http.Client{Transport: transport},
+		paceGapNs:       paceGapNs,
 	}
 	for _, option := range options {
 		if option == nil {
@@ -264,6 +274,22 @@ func NewClient(options ...ClientOption) (*Client, error) {
 		if err := option(c); err != nil {
 			return nil, err
 		}
+	}
+	// Region is a routing decision, not a label. When one is supplied — option
+	// or environment — and no explicit endpoint is, the endpoint derives from
+	// it, so transport and placement can never disagree. When none is supplied
+	// the client keeps the well-known endpoint and creates carry no region:
+	// the server resolves the platform default, which lives in exactly one
+	// place and can never drift client-side.
+	if !c.baseURLExplicit && c.region != "" {
+		if !regionShape.MatchString(c.region) {
+			return nil, invalidf("region must be a lowercase region name such as us-central-1 — it interpolates into the endpoint authority")
+		}
+		derived, err := normalizeBaseURL("https://api." + c.region + ".gravixlayer.ai")
+		if err != nil {
+			return nil, err
+		}
+		c.baseURL = derived
 	}
 	if c.apiKey == "" {
 		return nil, invalidf("api key is required: pass WithAPIKey or set GRAVIXLAYER_API_KEY")

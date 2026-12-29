@@ -315,3 +315,80 @@ func TestRuntimeMetricsFractionalDecode(t *testing.T) {
 		t.Errorf("memory_total = %v", m.MemoryTotal)
 	}
 }
+
+func TestRegionDrivesTheEndpoint(t *testing.T) {
+	// A supplied region derives the endpoint — transport and placement
+	// agree by construction. The env vars are scrubbed so only the option
+	// speaks.
+	t.Setenv("GRAVIXLAYER_BASE_URL", "")
+	t.Setenv("GRAVIXLAYER_REGION", "")
+	client, err := NewClient(WithAPIKey("k"), WithRegion("eu-west-1"))
+	if err != nil {
+		t.Fatalf("regional client: %v", err)
+	}
+	if got := client.baseURL.String(); got != "https://api.eu-west-1.gravixlayer.ai" {
+		t.Fatalf("derived endpoint = %q", got)
+	}
+
+	// An explicit base URL wins over derivation.
+	client, err = NewClient(WithAPIKey("k"), WithRegion("eu-west-1"), WithBaseURL("https://api.example.test"))
+	if err != nil {
+		t.Fatalf("explicit client: %v", err)
+	}
+	if got := client.baseURL.String(); got != "https://api.example.test" {
+		t.Fatalf("explicit endpoint = %q", got)
+	}
+	if client.region != "eu-west-1" {
+		t.Fatalf("region dropped: %q", client.region)
+	}
+
+	// Regionless clients keep the well-known endpoint and carry no region.
+	client, err = NewClient(WithAPIKey("k"))
+	if err != nil {
+		t.Fatalf("regionless client: %v", err)
+	}
+	if got := client.baseURL.String(); got != "https://api.gravixlayer.ai" {
+		t.Fatalf("well-known endpoint = %q", got)
+	}
+	if client.region != "" {
+		t.Fatalf("region defaulted client-side: %q", client.region)
+	}
+
+	// The shape guard fires only on the derivation path — the name
+	// interpolates into the endpoint authority.
+	if _, err = NewClient(WithAPIKey("k"), WithRegion("evil.com/x")); err == nil {
+		t.Fatal("hostile region accepted on the derivation path")
+	}
+	// …but an explicit endpoint bypasses derivation entirely.
+	if _, err = NewClient(WithAPIKey("k"), WithRegion("custom_Region"), WithBaseURL("https://api.example.test")); err != nil {
+		t.Fatalf("operator-defined region rejected behind an explicit endpoint: %v", err)
+	}
+
+	// The environment supplies region identically.
+	t.Setenv("GRAVIXLAYER_REGION", "ap-south-1")
+	client, err = NewClient(WithAPIKey("k"))
+	if err != nil {
+		t.Fatalf("env regional client: %v", err)
+	}
+	if got := client.baseURL.String(); got != "https://api.ap-south-1.gravixlayer.ai" {
+		t.Fatalf("env-derived endpoint = %q", got)
+	}
+}
+
+func TestWrongRegionErrorSurface(t *testing.T) {
+	body := []byte(`{"code":"region_mismatch","message":"object belongs to another region","region":"eu-west-1","api_base":"https://api.eu-west-1.gravixlayer.ai"}`)
+	err := errorFromResponse(421, body, nil)
+	if err.Status != 421 || err.Code != "region_mismatch" {
+		t.Fatalf("status/code = %d/%q", err.Status, err.Code)
+	}
+	if err.Region() != "eu-west-1" {
+		t.Fatalf("region = %q", err.Region())
+	}
+	if err.APIBase() != "https://api.eu-west-1.gravixlayer.ai" {
+		t.Fatalf("api_base = %q", err.APIBase())
+	}
+	plain := errorFromResponse(404, []byte(`{"message":"not found"}`), nil)
+	if plain.Region() != "" || plain.APIBase() != "" {
+		t.Fatal("fields leaked onto a plain error")
+	}
+}

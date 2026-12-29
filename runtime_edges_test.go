@@ -24,11 +24,38 @@ func TestRuntimeRequestBodySerialization(t *testing.T) {
 	if body["cloud"] != "c" || body["timeout"] != 30 || body["internet_access"] != false {
 		t.Fatalf("body=%v", body)
 	}
-	if _, err := (&CreateRuntimeOptions{}).body("", "r"); err == nil {
-		t.Fatal("missing cloud accepted")
+	// A missing cloud is valid input — the same contract region follows:
+	// the key is simply absent from the body and placement resolves
+	// server-side to the platform default.
+	nocloud, err := (&CreateRuntimeOptions{}).body("", "r")
+	if err != nil {
+		t.Fatalf("missing cloud rejected: %v", err)
 	}
-	if _, err := (&CreateRuntimeOptions{}).body("c", ""); err == nil {
-		t.Fatal("missing region accepted")
+	if _, ok := nocloud["cloud"]; ok {
+		t.Fatalf("cloudless body carries the key: %v", nocloud)
+	}
+	withcloud, err := (&CreateRuntimeOptions{Cloud: "aws"}).body("", "")
+	if err != nil {
+		t.Fatalf("explicit cloud rejected: %v", err)
+	}
+	if withcloud["cloud"] != "aws" {
+		t.Fatalf("explicit cloud not carried: %v", withcloud)
+	}
+	// A missing region is valid input: the key is simply absent from the
+	// body and placement resolves server-side to the platform default.
+	noregin, err := (&CreateRuntimeOptions{}).body("c", "")
+	if err != nil {
+		t.Fatalf("missing region rejected: %v", err)
+	}
+	if _, ok := noregin["region"]; ok {
+		t.Fatalf("regionless body carries the key: %v", noregin)
+	}
+	withregion, err := (&CreateRuntimeOptions{Region: "eu-west-1"}).body("c", "")
+	if err != nil {
+		t.Fatalf("explicit region rejected: %v", err)
+	}
+	if withregion["region"] != "eu-west-1" {
+		t.Fatalf("explicit region not carried: %v", withregion)
 	}
 	if _, err := (&CreateRuntimeOptions{Template: "x", Snapshot: "s"}).body("c", "r"); err == nil {
 		t.Fatal("template+snapshot accepted")

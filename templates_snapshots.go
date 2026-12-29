@@ -99,14 +99,18 @@ func (s *TemplatesService) Build(ctx context.Context, spec any, cloud, region st
 			region = s.client.region
 		}
 	}
-	if cloud == "" {
-		return nil, invalidf("a cloud is required: pass cloud or set it on the client")
+	// Same contract as runtime create: either dimension only when chosen —
+	// unset, the server resolves the platform default placement.
+	if cloud != "" {
+		body["cloud"] = cloud
+	} else {
+		delete(body, "cloud")
 	}
-	if region == "" {
-		return nil, invalidf("a region is required: pass region or set it on the client")
+	if region != "" {
+		body["region"] = region
+	} else {
+		delete(body, "region")
 	}
-	body["cloud"] = cloud
-	body["region"] = region
 	var out TemplateBuildResponse
 	err = s.client.do(ctx, http.MethodPost, agentsService, "template/build", jsonBody{body}, &out, options...)
 	return &out, err
