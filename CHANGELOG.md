@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-29
+
 - Wrong-region errors expose their correction contract: `region` and `api_base`/`apiBase` are readable on the SDK error type whenever the server names them, so a misconfigured client sees exactly which endpoint to use. No automatic repin or retry — the error tells the truth once and the user fixes the configuration once.
 - Region-aware endpoint selection: passing `WithRegion` now derives the endpoint — `https://api.<region>.gravixlayer.ai` — so transport and placement always agree, and creates in that client carry the region. An explicit `WithBaseURL` still wins for custom deployments. Region names are validated on the derivation path, where the name interpolates into the endpoint authority.
 - Regionless clients no longer hardcode a placement default: `NewClient()` keeps the well-known endpoint and create bodies omit `region` entirely, so the server resolves the platform default — the default lives in one place and can never drift client-side. A missing region is no longer a client-side error; it never needed to be.

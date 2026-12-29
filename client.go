@@ -31,7 +31,7 @@ const (
 )
 
 // Version is the semantic version of this module.
-const Version = "0.1.14"
+const Version = "0.1.15"
 
 // Region names are lowercase hyphenated segments in every cloud naming
 // scheme the platform uses; the shape is enforced only on the derivation
